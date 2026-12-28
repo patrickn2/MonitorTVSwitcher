@@ -20,20 +20,21 @@ internal sealed class DisplaySwitchService
     public bool IsBusy => Volatile.Read(ref _busy) != 0;
     public string LastStatus { get; private set; } = "Ready.";
 
-    public void ToggleFromJoystick()
+    public void ToggleFromJoystick(string targetDevicePath)
     {
         var displays = DisplayService.Enumerate();
         var current = DisplayService.GetCurrent(displays);
         var settings = SettingsStore.Load();
-        var target = PickOpposite(displays, current, settings);
-        if (target is null)
+        var decision = DisplaySwitchPlanner.Resolve(displays, current, settings, targetDevicePath);
+        if (decision.Kind == SwitchDecisionKind.Switch && decision.Target is not null)
         {
-            SetStatus("No other display is available.");
+            AppLog.Write($"Joystick display toggle → {decision.Target.MenuLabel}");
+            SwitchTo(decision.Target.DevicePath);
             return;
         }
 
-        AppLog.Write($"Joystick display toggle → {target.MenuLabel}");
-        SwitchTo(target.DevicePath);
+        AppLog.Write($"Joystick display toggle ignored: {decision.Status}");
+        SetStatus(decision.Status);
     }
 
     public void SwitchTo(string devicePath)
@@ -211,28 +212,6 @@ internal sealed class DisplaySwitchService
         }
 
         return AudioService.GetPlaybackDevices();
-    }
-
-    private static DisplayInfo? PickOpposite(IReadOnlyList<DisplayInfo> displays, DisplayInfo? current, AppSettings settings)
-    {
-        if (displays.Count == 0)
-        {
-            return null;
-        }
-
-        if (current is null)
-        {
-            return displays.FirstOrDefault();
-        }
-
-        var currentRole = DisplayClassifier.Resolve(current, settings);
-        var oppositeRole = currentRole == DisplayRole.Tv ? DisplayRole.Monitor : DisplayRole.Tv;
-
-        return displays.FirstOrDefault(d =>
-                   !string.Equals(d.DevicePath, current.DevicePath, StringComparison.OrdinalIgnoreCase)
-                   && DisplayClassifier.Resolve(d, settings) == oppositeRole)
-            ?? displays.FirstOrDefault(d =>
-                !string.Equals(d.DevicePath, current.DevicePath, StringComparison.OrdinalIgnoreCase));
     }
 
     private void PostToUi(Action action)

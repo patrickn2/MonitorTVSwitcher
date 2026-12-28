@@ -38,6 +38,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _joystick.Mouse = _mouse;
         _switcher = new DisplaySwitchService(_joystick);
+        TryMigrateLegacyShortcut();
 
         _menu = new ContextMenuStrip();
         _menu.Opening += (_, _) => RebuildMenu();
@@ -61,6 +62,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _deviceDebounce.Tick += (_, _) =>
         {
             _deviceDebounce.Stop();
+            TryMigrateLegacyShortcut();
             _joystick.Rescan();
         };
         _messageWindow.DevicesChanged += () =>
@@ -69,7 +71,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _deviceDebounce.Start();
         };
 
-        _joystick.Triggered += () =>
+        _joystick.SwitchTriggered += targetPath =>
         {
             if (_switcher.IsBusy)
             {
@@ -77,7 +79,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 return;
             }
 
-            _switcher.ToggleFromJoystick();
+            _switcher.ToggleFromJoystick(targetPath);
         };
         _joystick.MouseToggleRequested += ToggleMouseMode;
         _mouse.EnabledChanged += _ => UpdateTooltip();
@@ -145,6 +147,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         _settings = SettingsStore.Load();
+        TryMigrateLegacyShortcut();
         _joystick.CurrentSettings = _settings;
         _mouse.Speed = _settings.MouseSpeed;
         _settingsForm = new SettingsForm(_joystick, _switcher, _mouse, _settings);
@@ -169,6 +172,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ? "Gamepad mouse on. Left stick moves the pointer."
             : "Gamepad mouse off.");
         UpdateTooltip();
+    }
+
+    private void TryMigrateLegacyShortcut()
+    {
+        if (!ShortcutMigration.TryMigrateLegacy(_settings, DisplayService.Enumerate()))
+        {
+            return;
+        }
+
+        SettingsStore.Save(_settings);
+        _joystick.CurrentSettings = _settings;
     }
 
     private void ShowStatusBalloon(string status)
