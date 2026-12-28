@@ -319,7 +319,7 @@ internal sealed class SettingsForm : Form
     {
         var group = new GroupBox
         {
-            Text = "Joystick trigger",
+            Text = "Monitor switch",
             Dock = DockStyle.Top,
             AutoSize = true,
             Padding = new Padding(8)
@@ -344,7 +344,7 @@ internal sealed class SettingsForm : Form
     {
         var group = new GroupBox
         {
-            Text = "Gamepad mouse control",
+            Text = "Mouse control",
             Dock = DockStyle.Top,
             AutoSize = true,
             Padding = new Padding(8)
