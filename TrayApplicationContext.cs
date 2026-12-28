@@ -69,7 +69,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _deviceDebounce.Start();
         };
 
-        _joystick.Triggered += () =>
+        _joystick.SwitchTriggered += targetPath =>
         {
             if (_switcher.IsBusy)
             {
@@ -77,7 +77,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 return;
             }
 
-            _switcher.ToggleFromJoystick();
+            _switcher.ToggleFromJoystick(targetPath);
         };
         _joystick.MouseToggleRequested += ToggleMouseMode;
         _mouse.EnabledChanged += _ => UpdateTooltip();

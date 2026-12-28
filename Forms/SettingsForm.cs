@@ -10,10 +10,10 @@ internal sealed class SettingsForm : Form
     private readonly GamepadMouseService _mouse;
     private AppSettings _settings;
 
-    private readonly RadioButton _chordRadio = new() { Text = "Combination (hold together)", AutoSize = true };
-    private readonly RadioButton _sequenceRadio = new() { Text = "Sequence (press in order)", AutoSize = true };
-    private readonly Label _bindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
-    private readonly Button _recordButton = new() { Text = "Record", AutoSize = true };
+    private readonly Dictionary<string, TvShortcutControls> _shortcutControls = new(StringComparer.OrdinalIgnoreCase);
+    private GroupBox _switchGroup = null!;
+    private Panel _switchScroll = null!;
+    private FlowLayoutPanel _switchLayout = null!;
     private readonly RadioButton _mouseChordRadio = new() { Text = "Combination (hold together)", AutoSize = true };
     private readonly RadioButton _mouseSequenceRadio = new() { Text = "Sequence (press in order)", AutoSize = true };
     private readonly Label _mouseBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
@@ -100,27 +100,6 @@ internal sealed class SettingsForm : Form
 
         Controls.Add(root);
 
-        _chordRadio.CheckedChanged += (_, _) =>
-        {
-            if (_suppressEvents || !_chordRadio.Checked)
-            {
-                return;
-            }
-
-            _settings.TriggerKind = TriggerKind.Chord;
-            Save();
-        };
-        _sequenceRadio.CheckedChanged += (_, _) =>
-        {
-            if (_suppressEvents || !_sequenceRadio.Checked)
-            {
-                return;
-            }
-
-            _settings.TriggerKind = TriggerKind.Sequence;
-            Save();
-        };
-        _recordButton.Click += (_, _) => ToggleRecord(RecordTarget.DisplaySwitch);
         _mouseChordRadio.CheckedChanged += (_, _) =>
         {
             if (_suppressEvents || !_mouseChordRadio.Checked)
@@ -300,9 +279,7 @@ internal sealed class SettingsForm : Form
         {
             _joystick.CancelRecord();
             ResetRecordButtons();
-            UpdateBindingLabel();
-            UpdateMouseBindingLabel();
-            UpdateClickLabels();
+            RefreshBindingLabels();
         }
 
         _movingForm = false;
@@ -317,27 +294,24 @@ internal sealed class SettingsForm : Form
 
     private Control BuildTriggerGroup()
     {
-        var group = new GroupBox
+        _switchGroup = new GroupBox
         {
             Text = "Monitor switch",
             Dock = DockStyle.Top,
-            AutoSize = true,
+            Height = 84,
             Padding = new Padding(8)
         };
 
-        var layout = new FlowLayoutPanel
+        _switchScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        _switchLayout = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
             AutoSize = true,
+            FlowDirection = FlowDirection.TopDown,
             WrapContents = false
         };
-        layout.Controls.Add(_chordRadio);
-        layout.Controls.Add(_sequenceRadio);
-        layout.Controls.Add(_bindingLabel);
-        layout.Controls.Add(_recordButton);
-        group.Controls.Add(layout);
-        return group;
+        _switchScroll.Controls.Add(_switchLayout);
+        _switchGroup.Controls.Add(_switchScroll);
+        return _switchGroup;
     }
 
     private Control BuildMouseGroup()
@@ -418,17 +392,13 @@ internal sealed class SettingsForm : Form
     private void LoadValues()
     {
         _suppressEvents = true;
-        _chordRadio.Checked = _settings.TriggerKind == TriggerKind.Chord;
-        _sequenceRadio.Checked = _settings.TriggerKind == TriggerKind.Sequence;
         _mouseChordRadio.Checked = _settings.MouseTriggerKind == TriggerKind.Chord;
         _mouseSequenceRadio.Checked = _settings.MouseTriggerKind == TriggerKind.Sequence;
         _speedBar.Value = Math.Clamp(_settings.MouseSpeed, 1, 100);
         _startWithWindows.Checked = StartupService.IsEnabled();
         _settings.StartWithWindows = _startWithWindows.Checked;
         _suppressEvents = false;
-        UpdateBindingLabel();
-        UpdateMouseBindingLabel();
-        UpdateClickLabels();
+        RefreshBindingLabels();
         UpdateSpeedLabel();
         UpdateMouseTestButton();
     }
@@ -453,6 +423,7 @@ internal sealed class SettingsForm : Form
         {
             _displayTable.RowCount++;
             var mapping = _settings.GetOrCreateOverride(display.DevicePath);
+            mapping.DisplayName = display.MenuLabel;
 
             var name = new Label
             {
@@ -540,7 +511,182 @@ internal sealed class SettingsForm : Form
         }
 
         _displayTable.ResumeLayout();
+        RebuildSwitchBlocks();
         Save();
+    }
+
+    private void RebuildSwitchBlocks()
+    {
+        if (_joystick.IsRecording && _joystick.RecordTarget == RecordTarget.DisplaySwitch)
+        {
+            _joystick.CancelRecord();
+        }
+
+        _switchLayout.SuspendLayout();
+        _switchLayout.Controls.Clear();
+        _shortcutControls.Clear();
+
+        var displays = DisplayService.Enumerate();
+        var connected = displays.ToDictionary(d => d.DevicePath, StringComparer.OrdinalIgnoreCase);
+        var entries = new List<(string Path, string Label, string Suffix)>();
+        foreach (var display in displays)
+        {
+            if (DisplayClassifier.Resolve(display, _settings) != DisplayRole.Tv)
+            {
+                continue;
+            }
+
+            entries.Add((display.DevicePath, display.MenuLabel, display.GdiDeviceName));
+        }
+
+        foreach (var mapping in _settings.Displays)
+        {
+            if (mapping.Buttons.Count == 0
+                || mapping.Role == DisplayRole.Monitor
+                || connected.ContainsKey(mapping.DevicePath))
+            {
+                continue;
+            }
+
+            entries.Add((mapping.DevicePath, ShortcutRules.GetDisplayLabel(mapping), "offline"));
+        }
+
+        var labelCounts = entries
+            .GroupBy(e => e.Label, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        var conflicts = ShortcutRules.GetSwitchShortcuts(_settings)
+            .Where(s => s.ConflictWith is not null)
+            .ToDictionary(s => s.DevicePath, s => s.ConflictWith!, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in entries)
+        {
+            string label = entry.Label;
+            if (labelCounts.TryGetValue(entry.Label, out int count) && count > 1)
+            {
+                label += $" ({entry.Suffix})";
+            }
+
+            var mapping = _settings.GetOrCreateOverride(entry.Path);
+            string path = entry.Path;
+            var block = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            block.Controls.Add(new Label
+            {
+                Text = label,
+                Font = new Font(Font, FontStyle.Bold),
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 2)
+            });
+
+            conflicts.TryGetValue(path, out var conflict);
+            var warning = new Label
+            {
+                Text = conflict is null ? "" : $"Shortcut conflicts with {conflict} — record a new one.",
+                ForeColor = Color.Firebrick,
+                AutoSize = true,
+                MaximumSize = new Size(480, 0),
+                Visible = conflict is not null,
+                Margin = new Padding(0, 0, 0, 2)
+            };
+            block.Controls.Add(warning);
+
+            var chord = new RadioButton
+            {
+                Text = "Combination (hold together)",
+                AutoSize = true,
+                Checked = mapping.TriggerKind == TriggerKind.Chord
+            };
+            var sequence = new RadioButton
+            {
+                Text = "Sequence (press in order)",
+                AutoSize = true,
+                Checked = mapping.TriggerKind == TriggerKind.Sequence
+            };
+            var kindRow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Margin = new Padding(0, 0, 0, 2)
+            };
+            kindRow.Controls.Add(chord);
+            kindRow.Controls.Add(sequence);
+            block.Controls.Add(kindRow);
+
+            var binding = new Label
+            {
+                Text = FormatBinding(mapping.TriggerKind, mapping.Buttons),
+                AutoSize = true,
+                MaximumSize = new Size(380, 0),
+                Margin = new Padding(3, 6, 8, 0)
+            };
+            var record = new Button { Text = "Record", AutoSize = true };
+            var bindingRow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false
+            };
+            bindingRow.Controls.Add(binding);
+            bindingRow.Controls.Add(record);
+            block.Controls.Add(bindingRow);
+
+            var controls = new TvShortcutControls
+            {
+                DevicePath = path,
+                Chord = chord,
+                Sequence = sequence,
+                Binding = binding,
+                Record = record,
+                Warning = warning
+            };
+            _shortcutControls[path] = controls;
+
+            chord.CheckedChanged += (_, _) =>
+            {
+                if (_suppressEvents || !chord.Checked)
+                {
+                    return;
+                }
+
+                _settings.GetOrCreateOverride(path).TriggerKind = TriggerKind.Chord;
+                Save();
+                UpdateShortcutBindingLabel(path);
+            };
+            sequence.CheckedChanged += (_, _) =>
+            {
+                if (_suppressEvents || !sequence.Checked)
+                {
+                    return;
+                }
+
+                _settings.GetOrCreateOverride(path).TriggerKind = TriggerKind.Sequence;
+                Save();
+                UpdateShortcutBindingLabel(path);
+            };
+            record.Click += (_, _) => ToggleRecord(RecordTarget.DisplaySwitch, path);
+
+            _switchLayout.Controls.Add(block);
+        }
+
+        if (entries.Count == 0)
+        {
+            _switchLayout.Controls.Add(new Label
+            {
+                Text = "No TVs configured. Set a display role to TV.",
+                AutoSize = true
+            });
+        }
+
+        _switchGroup.Height = Math.Clamp(entries.Count * 112 + 28, 84, 320);
+        _switchScroll.AutoScrollPosition = Point.Empty;
+        _switchLayout.ResumeLayout();
     }
 
     private void AddHeader(string text, int column)
@@ -572,7 +718,21 @@ internal sealed class SettingsForm : Form
             2 => DisplayRole.Monitor,
             _ => DisplayRole.Auto
         };
+        if (mapping.Role == DisplayRole.Monitor)
+        {
+            if (_joystick.IsRecording
+                && _joystick.RecordTarget == RecordTarget.DisplaySwitch
+                && string.Equals(_joystick.RecordDisplayPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                _joystick.CancelRecord();
+            }
+
+            mapping.Buttons = [];
+            mapping.TriggerKind = TriggerKind.Chord;
+        }
+
         Save();
+        RebuildSwitchBlocks();
     }
 
     private void SoundChanged(object? sender, EventArgs e)
@@ -587,9 +747,13 @@ internal sealed class SettingsForm : Form
         Save();
     }
 
-    private void ToggleRecord(RecordTarget target)
+    private void ToggleRecord(RecordTarget target, string? displayPath = null)
     {
-        if (_joystick.IsRecording && _joystick.RecordTarget == target)
+        bool sameRecording = _joystick.IsRecording
+            && _joystick.RecordTarget == target
+            && (target != RecordTarget.DisplaySwitch
+                || string.Equals(_joystick.RecordDisplayPath, displayPath, StringComparison.OrdinalIgnoreCase));
+        if (sameRecording)
         {
             _joystick.StopRecord();
             return;
@@ -599,9 +763,7 @@ internal sealed class SettingsForm : Form
         {
             _joystick.CancelRecord();
             ResetRecordButtons();
-            UpdateBindingLabel();
-            UpdateMouseBindingLabel();
-            UpdateClickLabels();
+            RefreshBindingLabels();
         }
 
         TriggerKind kind;
@@ -633,9 +795,14 @@ internal sealed class SettingsForm : Form
         }
         else
         {
-            kind = _settings.TriggerKind;
-            recordButton = _recordButton;
-            bindingLabel = _bindingLabel;
+            if (displayPath is null || !_shortcutControls.TryGetValue(displayPath, out var controls))
+            {
+                return;
+            }
+
+            kind = _settings.GetOrCreateOverride(displayPath).TriggerKind;
+            recordButton = controls.Record;
+            bindingLabel = controls.Binding;
             prompt = kind == TriggerKind.Chord
                 ? "Hold the buttons, then release…"
                 : "Press the buttons in order…";
@@ -643,46 +810,92 @@ internal sealed class SettingsForm : Form
 
         recordButton.Text = "Stop";
         bindingLabel.Text = prompt;
-        _joystick.BeginRecord(kind, target);
+        _joystick.BeginRecord(kind, target, target == RecordTarget.DisplaySwitch ? displayPath : null);
     }
 
-    private void OnBindingCaptured(IReadOnlyList<int> buttons)
+    private void OnBindingCaptured(BindingCapturedEventArgs e)
     {
         if (IsDisposed)
         {
             return;
         }
 
-        BeginInvoke(() =>
-        {
-            switch (_joystick.RecordTarget)
-            {
-                case RecordTarget.Mouse:
-                    _settings.MouseButtons = buttons.ToList();
-                    break;
-                case RecordTarget.LeftClick:
-                    if (buttons.Count > 0)
-                    {
-                        _settings.MouseLeftButton = buttons[0];
-                    }
-                    break;
-                case RecordTarget.RightClick:
-                    if (buttons.Count > 0)
-                    {
-                        _settings.MouseRightButton = buttons[0];
-                    }
-                    break;
-                default:
-                    _settings.Buttons = buttons.ToList();
-                    break;
-            }
+        BeginInvoke(() => ApplyCapturedBinding(e));
+    }
 
-            ResetRecordButtons();
-            UpdateBindingLabel();
-            UpdateMouseBindingLabel();
-            UpdateClickLabels();
-            Save();
-        });
+    private void ApplyCapturedBinding(BindingCapturedEventArgs e)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        switch (e.Target)
+        {
+            case RecordTarget.Mouse:
+                var mouseConflict = ShortcutRules.FindConflict(
+                    _settings,
+                    e.Kind,
+                    e.Buttons,
+                    excludeDisplayPath: null,
+                    excludeMouse: true);
+                if (mouseConflict is not null)
+                {
+                    ResetRecordButtons();
+                    RefreshBindingLabels();
+                    _mouseBindingLabel.Text = $"Shortcut already used by {mouseConflict}";
+                    return;
+                }
+
+                _settings.MouseTriggerKind = e.Kind;
+                _settings.MouseButtons = e.Buttons.ToList();
+                break;
+            case RecordTarget.LeftClick:
+                if (e.Buttons.Count > 0)
+                {
+                    _settings.MouseLeftButton = e.Buttons[0];
+                }
+                break;
+            case RecordTarget.RightClick:
+                if (e.Buttons.Count > 0)
+                {
+                    _settings.MouseRightButton = e.Buttons[0];
+                }
+                break;
+            default:
+                if (e.DisplayPath is null)
+                {
+                    return;
+                }
+
+                var conflict = ShortcutRules.FindConflict(
+                    _settings,
+                    e.Kind,
+                    e.Buttons,
+                    excludeDisplayPath: e.DisplayPath,
+                    excludeMouse: false);
+                if (conflict is not null)
+                {
+                    ResetRecordButtons();
+                    RefreshBindingLabels();
+                    if (_shortcutControls.TryGetValue(e.DisplayPath, out var conflictControls))
+                    {
+                        conflictControls.Binding.Text = $"Shortcut already used by {conflict}";
+                    }
+                    return;
+                }
+
+                var mapping = _settings.GetOrCreateOverride(e.DisplayPath);
+                mapping.TriggerKind = e.Kind;
+                mapping.Buttons = e.Buttons.ToList();
+                Save();
+                RebuildSwitchBlocks();
+                break;
+        }
+
+        ResetRecordButtons();
+        RefreshBindingLabels();
+        Save();
     }
 
     private void OnSwitcherStatus(string _) => UpdateStatus();
@@ -704,9 +917,37 @@ internal sealed class SettingsForm : Form
         UpdateStatus();
     }
 
-    private void UpdateBindingLabel()
+    private void RefreshBindingLabels()
     {
-        _bindingLabel.Text = FormatBinding(_settings.TriggerKind, _settings.Buttons);
+        var conflicts = ShortcutRules.GetSwitchShortcuts(_settings)
+            .Where(s => s.ConflictWith is not null)
+            .ToDictionary(s => s.DevicePath, s => s.ConflictWith!, StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, controls) in _shortcutControls)
+        {
+            var mapping = _settings.GetOrCreateOverride(path);
+            controls.Binding.Text = FormatBinding(mapping.TriggerKind, mapping.Buttons);
+            if (conflicts.TryGetValue(path, out var conflict))
+            {
+                controls.Warning.Text = $"Shortcut conflicts with {conflict} — record a new one.";
+                controls.Warning.Visible = true;
+            }
+            else
+            {
+                controls.Warning.Visible = false;
+            }
+        }
+
+        UpdateMouseBindingLabel();
+        UpdateClickLabels();
+    }
+
+    private void UpdateShortcutBindingLabel(string path)
+    {
+        if (_shortcutControls.TryGetValue(path, out var controls))
+        {
+            var mapping = _settings.GetOrCreateOverride(path);
+            controls.Binding.Text = FormatBinding(mapping.TriggerKind, mapping.Buttons);
+        }
     }
 
     private void UpdateMouseBindingLabel()
@@ -767,7 +1008,11 @@ internal sealed class SettingsForm : Form
 
     private void ResetRecordButtons()
     {
-        _recordButton.Text = "Record";
+        foreach (var controls in _shortcutControls.Values)
+        {
+            controls.Record.Text = "Record";
+        }
+
         _mouseRecordButton.Text = "Record";
         _leftClickRecordButton.Text = "Record";
         _rightClickRecordButton.Text = "Record";
@@ -822,5 +1067,15 @@ internal sealed class SettingsForm : Form
     private sealed record AudioChoice(string Name, string? Id)
     {
         public override string ToString() => Name;
+    }
+
+    private sealed class TvShortcutControls
+    {
+        public required string DevicePath { get; init; }
+        public required RadioButton Chord { get; init; }
+        public required RadioButton Sequence { get; init; }
+        public required Label Binding { get; init; }
+        public required Button Record { get; init; }
+        public required Label Warning { get; init; }
     }
 }

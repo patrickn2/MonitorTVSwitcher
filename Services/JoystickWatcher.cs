@@ -22,13 +22,12 @@ internal sealed class JoystickWatcher : IDisposable
     private volatile bool _rescanPending;
 
     private bool _disposed;
-    private bool _armed = true;
     private bool _mouseArmed = true;
-    private int _sequenceIndex;
     private int _mouseSequenceIndex;
-    private DateTime _lastSequenceAt = DateTime.MinValue;
     private DateTime _lastMouseSequenceAt = DateTime.MinValue;
     private DateTime _chordLastDownAt = DateTime.MinValue;
+    private DateTime _recordLastSequenceAt = DateTime.MinValue;
+    private readonly Dictionary<string, ShortcutState> _shortcutStates = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly List<int> _recordButtons = [];
 
@@ -40,15 +39,16 @@ internal sealed class JoystickWatcher : IDisposable
         _pollTimer.Tick += (_, _) => Poll();
     }
 
-    public event Action? Triggered;
+    public event Action<string>? SwitchTriggered;
     public event Action? MouseToggleRequested;
-    public event Action<IReadOnlyList<int>>? BindingCaptured;
+    public event Action<BindingCapturedEventArgs>? BindingCaptured;
     public event Action? DevicesChanged;
 
     public bool IsBusy { get; set; }
     public bool IsRecording { get; private set; }
     public TriggerKind RecordKind { get; private set; } = TriggerKind.Chord;
     public RecordTarget RecordTarget { get; private set; } = RecordTarget.DisplaySwitch;
+    public string? RecordDisplayPath { get; private set; }
     public IReadOnlyList<string> ConnectedNames { get; private set; } = [];
     public GamepadMouseService? Mouse { get; set; }
 
@@ -89,16 +89,17 @@ internal sealed class JoystickWatcher : IDisposable
         }
     }
 
-    public void BeginRecord(TriggerKind kind, RecordTarget target)
+    public void BeginRecord(TriggerKind kind, RecordTarget target, string? displayPath = null)
     {
         lock (_gate)
         {
             IsRecording = true;
             RecordKind = kind;
             RecordTarget = target;
+            RecordDisplayPath = target == RecordTarget.DisplaySwitch ? displayPath : null;
             _recordButtons.Clear();
             _chordLastDownAt = DateTime.MinValue;
-            _sequenceIndex = 0;
+            _recordLastSequenceAt = DateTime.MinValue;
             _mouseSequenceIndex = 0;
         }
     }
@@ -108,18 +109,24 @@ internal sealed class JoystickWatcher : IDisposable
         lock (_gate)
         {
             IsRecording = false;
+            RecordDisplayPath = null;
             _recordButtons.Clear();
             _chordLastDownAt = DateTime.MinValue;
+            _recordLastSequenceAt = DateTime.MinValue;
         }
     }
 
     public void StopRecord()
     {
-        List<int> captured;
+        BindingCapturedEventArgs captured;
         lock (_gate)
         {
             IsRecording = false;
-            captured = _recordButtons.ToList();
+            captured = new BindingCapturedEventArgs(
+                _recordButtons.ToList(),
+                RecordTarget,
+                RecordKind,
+                RecordDisplayPath);
         }
 
         BindingCaptured?.Invoke(captured);
@@ -129,10 +136,13 @@ internal sealed class JoystickWatcher : IDisposable
     {
         lock (_gate)
         {
-            _sequenceIndex = 0;
             _mouseSequenceIndex = 0;
-            _lastSequenceAt = DateTime.MinValue;
             _lastMouseSequenceAt = DateTime.MinValue;
+            foreach (var state in _shortcutStates.Values)
+            {
+                state.SequenceIndex = 0;
+                state.LastSequenceAt = DateTime.MinValue;
+            }
         }
     }
 
@@ -341,8 +351,12 @@ internal sealed class JoystickWatcher : IDisposable
             toggleSnapshots,
             ref _mouseArmed,
             ref _mouseSequenceIndex,
-            ref _lastMouseSequenceAt,
-            MouseToggleRequested);
+            ref _lastMouseSequenceAt);
+
+        if (mouseToggled)
+        {
+            MouseToggleRequested?.Invoke();
+        }
 
         if (mouseEnabled)
         {
@@ -351,8 +365,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (mouseToggled)
         {
-            _sequenceIndex = 0;
-            _lastSequenceAt = DateTime.MinValue;
+            ResetSequence();
             StorePrevious(snapshots);
             return;
         }
@@ -361,16 +374,55 @@ internal sealed class JoystickWatcher : IDisposable
             ? WithoutClickButtons(snapshots)
             : snapshots;
 
-        TryTrigger(
-            settings.Buttons,
-            settings.TriggerKind,
-            displaySnapshots,
-            ref _armed,
-            ref _sequenceIndex,
-            ref _lastSequenceAt,
-            Triggered);
+        var switchTarget = EvaluateSwitchShortcuts(settings, displaySnapshots);
+        if (switchTarget is not null)
+        {
+            SwitchTriggered?.Invoke(switchTarget);
+        }
 
         StorePrevious(snapshots);
+    }
+
+    private string? EvaluateSwitchShortcuts(AppSettings settings, List<DeviceSnapshot> snapshots)
+    {
+        var shortcuts = ShortcutRules.GetSwitchShortcuts(settings);
+        lock (_gate)
+        {
+            var activePaths = shortcuts
+                .Select(s => s.DevicePath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var stale in _shortcutStates.Keys.Where(p => !activePaths.Contains(p)).ToList())
+            {
+                _shortcutStates.Remove(stale);
+            }
+
+            foreach (var shortcut in shortcuts)
+            {
+                if (shortcut.ConflictWith is not null)
+                {
+                    continue;
+                }
+
+                if (!_shortcutStates.TryGetValue(shortcut.DevicePath, out var state))
+                {
+                    state = new ShortcutState();
+                    _shortcutStates[shortcut.DevicePath] = state;
+                }
+
+                if (TryTrigger(
+                        shortcut.Buttons,
+                        shortcut.Kind,
+                        snapshots,
+                        ref state.Armed,
+                        ref state.SequenceIndex,
+                        ref state.LastSequenceAt))
+                {
+                    return shortcut.DevicePath;
+                }
+            }
+        }
+
+        return null;
     }
 
     private void ApplyMouse(List<DeviceSnapshot> snapshots)
@@ -451,7 +503,7 @@ internal sealed class JoystickWatcher : IDisposable
                     else
                     {
                         _recordButtons.Add(i);
-                        _lastSequenceAt = DateTime.UtcNow;
+                        _recordLastSequenceAt = DateTime.UtcNow;
                     }
                 }
             }
@@ -474,7 +526,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (RecordKind == TriggerKind.Sequence
             && _recordButtons.Count > 0
-            && (DateTime.UtcNow - _lastSequenceAt).TotalMilliseconds >= SequenceTimeoutMs)
+            && (DateTime.UtcNow - _recordLastSequenceAt).TotalMilliseconds >= SequenceTimeoutMs)
         {
             StopRecord();
         }
@@ -486,8 +538,7 @@ internal sealed class JoystickWatcher : IDisposable
         List<DeviceSnapshot> snapshots,
         ref bool armed,
         ref int sequenceIndex,
-        ref DateTime lastSequenceAt,
-        Action? handler)
+        ref DateTime lastSequenceAt)
     {
         if (buttons.Count == 0)
         {
@@ -496,17 +547,16 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (kind == TriggerKind.Chord)
         {
-            return UpdateChord(buttons, snapshots, ref armed, handler);
+            return UpdateChord(buttons, snapshots, ref armed);
         }
 
-        return UpdateSequence(buttons, snapshots, ref sequenceIndex, ref lastSequenceAt, handler);
+        return UpdateSequence(buttons, snapshots, ref sequenceIndex, ref lastSequenceAt);
     }
 
     private static bool UpdateChord(
         IReadOnlyList<int> buttons,
         List<DeviceSnapshot> snapshots,
-        ref bool armed,
-        Action? handler)
+        ref bool armed)
     {
         bool down = snapshots.Any(s => buttons.All(b => b >= 0 && b < s.Buttons.Length && s.Buttons[b]));
         if (down)
@@ -514,7 +564,6 @@ internal sealed class JoystickWatcher : IDisposable
             if (armed)
             {
                 armed = false;
-                handler?.Invoke();
                 return true;
             }
 
@@ -529,8 +578,7 @@ internal sealed class JoystickWatcher : IDisposable
         IReadOnlyList<int> buttons,
         List<DeviceSnapshot> snapshots,
         ref int sequenceIndex,
-        ref DateTime lastSequenceAt,
-        Action? handler)
+        ref DateTime lastSequenceAt)
     {
         if (sequenceIndex > 0 && (DateTime.UtcNow - lastSequenceAt).TotalMilliseconds >= SequenceTimeoutMs)
         {
@@ -560,7 +608,6 @@ internal sealed class JoystickWatcher : IDisposable
                 if (sequenceIndex >= buttons.Count)
                 {
                     sequenceIndex = 0;
-                    handler?.Invoke();
                     return true;
                 }
             }
@@ -645,6 +692,13 @@ internal sealed class JoystickWatcher : IDisposable
     }
 
     private readonly record struct DeviceSnapshot(Guid Guid, bool[] Buttons, int X, int Y);
+
+    private sealed class ShortcutState
+    {
+        public bool Armed = true;
+        public int SequenceIndex;
+        public DateTime LastSequenceAt = DateTime.MinValue;
+    }
 
     private sealed class TrackedDevice(Guid guid, string name, IDirectInputDevice8 device) : IDisposable
     {
