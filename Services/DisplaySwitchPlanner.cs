@@ -36,11 +36,11 @@ internal static class DisplaySwitchPlanner
                 && string.Equals(current.DevicePath, target.DevicePath, StringComparison.OrdinalIgnoreCase))
             {
                 return monitor is not null
-                    ? new SwitchDecision(SwitchDecisionKind.Switch, monitor, $"Switching to {monitor.MenuLabel}.")
+                    ? new SwitchDecision(SwitchDecisionKind.Switch, monitor, $"Switching to {DisplayLabels.Resolve(monitor, settings)}.")
                     : new SwitchDecision(SwitchDecisionKind.Stay, null, "No monitor display is available.");
             }
 
-            return new SwitchDecision(SwitchDecisionKind.Switch, target, $"Switching to {target.MenuLabel}.");
+            return new SwitchDecision(SwitchDecisionKind.Switch, target, $"Switching to {DisplayLabels.Resolve(target, settings)}.");
         }
 
         bool currentIsMonitor = current is not null
@@ -52,7 +52,7 @@ internal static class DisplaySwitchPlanner
 
         if (monitor is not null)
         {
-            return new SwitchDecision(SwitchDecisionKind.Switch, monitor, $"Switching to {monitor.MenuLabel}.");
+            return new SwitchDecision(SwitchDecisionKind.Switch, monitor, $"Switching to {DisplayLabels.Resolve(monitor, settings)}.");
         }
 
         return new SwitchDecision(SwitchDecisionKind.Stay, null, "No monitor display is available.");

@@ -6,6 +6,7 @@ public sealed class DisplayOverride
     public DisplayRole Role { get; set; } = DisplayRole.Auto;
     public string? PlaybackDeviceId { get; set; }
     public string? DisplayName { get; set; }
+    public string? Alias { get; set; }
     public TriggerKind TriggerKind { get; set; } = TriggerKind.Chord;
     public List<int> Buttons { get; set; } = [];
 }

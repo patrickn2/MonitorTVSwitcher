@@ -10,6 +10,8 @@ public sealed class AppSettings
     public int MouseRightButton { get; set; } = 1;
     public int MouseSpeed { get; set; } = 50;
     public bool StartWithWindows { get; set; }
+    public int SettingsWindowWidth { get; set; }
+    public int SettingsWindowHeight { get; set; }
     public string? LastMonitorPlaybackDeviceId { get; set; }
     public List<DisplayOverride> Displays { get; set; } = [];
 

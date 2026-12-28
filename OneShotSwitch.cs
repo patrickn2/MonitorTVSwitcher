@@ -23,7 +23,7 @@ internal static class OneShotSwitch
         }
 
         bool persist = DisplayClassifier.Resolve(target, settings) == DisplayRole.Monitor;
-        AppLog.Write($"One-shot switching to {target.MenuLabel} persist={persist}");
+        AppLog.Write($"One-shot switching to {DisplayLabels.Resolve(target, settings)} persist={persist}");
         DisplayService.SetExclusive(target, persist);
         AppLog.Write("One-shot switch finished.");
     }

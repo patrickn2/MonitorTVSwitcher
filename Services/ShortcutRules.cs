@@ -150,6 +150,11 @@ internal static class ShortcutRules
 
     public static string GetDisplayLabel(DisplayOverride display)
     {
+        if (!string.IsNullOrWhiteSpace(display.Alias))
+        {
+            return display.Alias!;
+        }
+
         return !string.IsNullOrWhiteSpace(display.DisplayName) ? display.DisplayName! : "TV";
     }
 }

@@ -28,7 +28,7 @@ internal sealed class DisplaySwitchService
         var decision = DisplaySwitchPlanner.Resolve(displays, current, settings, targetDevicePath);
         if (decision.Kind == SwitchDecisionKind.Switch && decision.Target is not null)
         {
-            AppLog.Write($"Joystick display toggle → {decision.Target.MenuLabel}");
+            AppLog.Write($"Joystick display toggle → {DisplayLabels.Resolve(decision.Target, settings)}");
             SwitchTo(decision.Target.DevicePath);
             return;
         }
@@ -92,12 +92,13 @@ internal sealed class DisplaySwitchService
             return;
         }
 
+        string targetLabel = DisplayLabels.Resolve(target, settings);
         if (current is not null
             && string.Equals(current.DevicePath, target.DevicePath, StringComparison.OrdinalIgnoreCase)
             && displays.Count(d => d.IsActive) == 1)
         {
-            AppLog.Write($"Already exclusive on {target.MenuLabel}; not re-applying mode/HDR.");
-            SetStatus($"Already on {target.MenuLabel}.");
+            AppLog.Write($"Already exclusive on {targetLabel}; not re-applying mode/HDR.");
+            SetStatus($"Already on {targetLabel}.");
             return;
         }
 
@@ -119,7 +120,7 @@ internal sealed class DisplaySwitchService
         ApplyModeHdrAndAudio(refreshed, settings);
         SettingsStore.Save(settings);
         PostToUi(() => ExclusiveRoleChanged?.Invoke(DisplayClassifier.Resolve(refreshed, settings)));
-        SetStatus($"Switched to {refreshed.MenuLabel}.");
+        SetStatus($"Switched to {DisplayLabels.Resolve(refreshed, settings)}.");
     }
 
     private static void ApplyModeHdrAndAudio(DisplayInfo target, AppSettings settings)
