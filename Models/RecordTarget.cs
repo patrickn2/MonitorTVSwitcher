@@ -5,5 +5,6 @@ internal enum RecordTarget
     DisplaySwitch,
     Mouse,
     LeftClick,
-    RightClick
+    RightClick,
+    AltTab
 }

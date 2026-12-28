@@ -31,10 +31,18 @@ internal sealed class SettingsForm : Form
     private readonly ToolTip _toolTip = new() { AutoPopDelay = 5000, InitialDelay = 400, ReshowDelay = 100 };
     private readonly Label _mouseBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
     private readonly Button _mouseRecordButton;
+    private readonly Button _mouseClearButton;
+    private readonly RadioButton _altTabChordRadio = new() { Text = "Combination (hold together)", AutoSize = true };
+    private readonly RadioButton _altTabSequenceRadio = new() { Text = "Sequence (press in order)", AutoSize = true };
+    private readonly Label _altTabBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
+    private readonly Button _altTabRecordButton;
+    private readonly Button _altTabClearButton;
     private readonly Label _leftClickLabel = new() { AutoSize = true };
     private readonly Button _leftClickRecordButton;
+    private readonly Button _leftClickClearButton;
     private readonly Label _rightClickLabel = new() { AutoSize = true };
     private readonly Button _rightClickRecordButton;
+    private readonly Button _rightClickClearButton;
     private readonly Label _speedLabel = new() { AutoSize = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TrackBar _speedBar = new()
     {
@@ -83,6 +91,14 @@ internal sealed class SettingsForm : Form
             activeTooltip: "Stop recording",
             restingIconColor: RecordRed,
             activeIconColor: RecordRed);
+        _altTabRecordButton = CreateIconButton(
+            "Record Alt+Tab shortcut",
+            DrawRecordIcon,
+            34,
+            activeDrawIcon: DrawStopIcon,
+            activeTooltip: "Stop recording",
+            restingIconColor: RecordRed,
+            activeIconColor: RecordRed);
         _leftClickRecordButton = CreateIconButton(
             "Record left click button",
             DrawRecordIcon,
@@ -99,6 +115,10 @@ internal sealed class SettingsForm : Form
             activeTooltip: "Stop recording",
             restingIconColor: RecordRed,
             activeIconColor: RecordRed);
+        _mouseClearButton = CreateClearButton("Clear mouse shortcut");
+        _altTabClearButton = CreateClearButton("Clear Alt+Tab shortcut");
+        _leftClickClearButton = CreateClearButton("Clear left click button");
+        _rightClickClearButton = CreateClearButton("Clear right click button");
         _mouseTestButton = CreateIconButton(
             "Test mouse",
             DrawPointerIcon,
@@ -153,6 +173,7 @@ internal sealed class SettingsForm : Form
         cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         AddCard(cards, BuildTriggerCard());
         AddCard(cards, BuildMouseCard());
+        AddCard(cards, BuildAltTabCard());
         AddCard(cards, BuildDisplayCard());
         AddCard(cards, BuildStartupCard());
         scroll.Controls.Add(cards);
@@ -209,9 +230,34 @@ internal sealed class SettingsForm : Form
             _settings.MouseTriggerKind = TriggerKind.Sequence;
             Save();
         };
+        _altTabChordRadio.CheckedChanged += (_, _) =>
+        {
+            if (_suppressEvents || !_altTabChordRadio.Checked)
+            {
+                return;
+            }
+
+            _settings.AltTabTriggerKind = TriggerKind.Chord;
+            Save();
+        };
+        _altTabSequenceRadio.CheckedChanged += (_, _) =>
+        {
+            if (_suppressEvents || !_altTabSequenceRadio.Checked)
+            {
+                return;
+            }
+
+            _settings.AltTabTriggerKind = TriggerKind.Sequence;
+            Save();
+        };
         _mouseRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.Mouse);
+        _altTabRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.AltTab);
         _leftClickRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.LeftClick);
         _rightClickRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.RightClick);
+        _mouseClearButton.Click += (_, _) => ClearBinding(RecordTarget.Mouse);
+        _altTabClearButton.Click += (_, _) => ClearBinding(RecordTarget.AltTab);
+        _leftClickClearButton.Click += (_, _) => ClearBinding(RecordTarget.LeftClick);
+        _rightClickClearButton.Click += (_, _) => ClearBinding(RecordTarget.RightClick);
         _speedBar.ValueChanged += (_, _) =>
         {
             if (_suppressEvents)
@@ -458,7 +504,7 @@ internal sealed class SettingsForm : Form
         kindRow.Controls.Add(_mouseSequenceRadio);
         AddCardRow(card, kindRow, ref row);
 
-        AddCardRow(card, CreateFieldActionRow(_mouseBindingLabel, _mouseRecordButton), ref row);
+        AddCardRow(card, CreateFieldActionRow(_mouseBindingLabel, _mouseRecordButton, _mouseClearButton), ref row);
         AddCardRow(card, CreateSectionLabel("Click buttons"), ref row);
 
         var clicks = new TableLayoutPanel
@@ -475,9 +521,9 @@ internal sealed class SettingsForm : Form
         clicks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         clicks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-        var leftTile = BuildClickTile("Left click (LMB)", _leftClickLabel, _leftClickRecordButton);
+        var leftTile = BuildClickTile("Left click (LMB)", _leftClickLabel, _leftClickRecordButton, _leftClickClearButton);
         leftTile.Margin = new Padding(0, 0, 6, 0);
-        var rightTile = BuildClickTile("Right click (RMB)", _rightClickLabel, _rightClickRecordButton);
+        var rightTile = BuildClickTile("Right click (RMB)", _rightClickLabel, _rightClickRecordButton, _rightClickClearButton);
         rightTile.Margin = new Padding(6, 0, 0, 0);
         clicks.Controls.Add(leftTile, 0, 0);
         clicks.Controls.Add(rightTile, 1, 0);
@@ -512,6 +558,30 @@ internal sealed class SettingsForm : Form
         speedRow.Controls.Add(_speedBar, 1, 0);
         speedRow.Controls.Add(_mouseTestButton, 2, 0);
         AddCardRow(card, speedRow, ref row);
+        return card;
+    }
+
+    private Control BuildAltTabCard()
+    {
+        var card = CreateCard("Alt+Tab", "Open the Windows Alt+Tab switcher from the controller. It stays open until you press and release any controller button.");
+        int row = card.RowCount;
+
+        AddCardRow(card, CreateSectionLabel("Toggle shortcut"), ref row);
+        _altTabChordRadio.Margin = new Padding(0, 0, 16, 0);
+        _altTabSequenceRadio.Margin = Padding.Empty;
+        var kindRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            WrapContents = false,
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty
+        };
+        kindRow.Controls.Add(_altTabChordRadio);
+        kindRow.Controls.Add(_altTabSequenceRadio);
+        AddCardRow(card, kindRow, ref row);
+        AddCardRow(card, CreateFieldActionRow(_altTabBindingLabel, _altTabRecordButton, _altTabClearButton), ref row);
         return card;
     }
 
@@ -637,14 +707,14 @@ internal sealed class SettingsForm : Form
         };
     }
 
-    private static TableLayoutPanel CreateFieldActionRow(Label label, Button button)
+    private static TableLayoutPanel CreateFieldActionRow(Label label, Button record, Button clear)
     {
         var row = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 3,
+            ColumnCount = 4,
             RowCount = 1,
             BackColor = Color.White,
             Margin = new Padding(0, 0, 0, 8),
@@ -652,6 +722,7 @@ internal sealed class SettingsForm : Form
         };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row.Controls.Add(new Label
         {
@@ -669,10 +740,13 @@ internal sealed class SettingsForm : Form
         label.TextAlign = ContentAlignment.MiddleLeft;
         label.ForeColor = TextPrimary;
         label.Margin = new Padding(0, 0, 12, 0);
-        button.Anchor = AnchorStyles.Right;
-        button.Margin = Padding.Empty;
+        record.Anchor = AnchorStyles.Right;
+        record.Margin = new Padding(0, 0, 6, 0);
+        clear.Anchor = AnchorStyles.Right;
+        clear.Margin = Padding.Empty;
         row.Controls.Add(label, 1, 0);
-        row.Controls.Add(button, 2, 0);
+        row.Controls.Add(record, 2, 0);
+        row.Controls.Add(clear, 3, 0);
         return row;
     }
 
@@ -706,7 +780,7 @@ internal sealed class SettingsForm : Form
         return line;
     }
 
-    private static TableLayoutPanel BuildClickTile(string caption, Label value, Button record)
+    private static TableLayoutPanel BuildClickTile(string caption, Label value, Button record, Button clear)
     {
         var tile = new TableLayoutPanel
         {
@@ -737,13 +811,14 @@ internal sealed class SettingsForm : Form
             Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = 1,
             BackColor = TileBack,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
         line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         value.AutoSize = false;
         value.Dock = DockStyle.Fill;
@@ -753,9 +828,12 @@ internal sealed class SettingsForm : Form
         value.Font = BindingValueFont;
         value.Margin = new Padding(0, 0, 8, 0);
         record.Anchor = AnchorStyles.Right;
-        record.Margin = Padding.Empty;
+        record.Margin = new Padding(0, 0, 6, 0);
+        clear.Anchor = AnchorStyles.Right;
+        clear.Margin = Padding.Empty;
         line.Controls.Add(value, 0, 0);
         line.Controls.Add(record, 1, 0);
+        line.Controls.Add(clear, 2, 0);
         tile.Controls.Add(line, 0, 1);
         return tile;
     }
@@ -782,6 +860,11 @@ internal sealed class SettingsForm : Form
         button.FlatAppearance.BorderColor = CardBorder;
         button.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Color.FromArgb(241, 245, 249);
         button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(30, 64, 175) : Color.FromArgb(226, 232, 240);
+    }
+
+    private Button CreateClearButton(string tooltip)
+    {
+        return CreateIconButton(tooltip, DrawClearIcon, 34);
     }
 
     private Button CreateIconButton(
@@ -859,6 +942,20 @@ internal sealed class SettingsForm : Form
         float cy = bounds.Y + (bounds.Height / 2f);
         const float half = 4.6f;
         g.FillRectangle(brush, cx - half, cy - half, half * 2, half * 2);
+    }
+
+    private static void DrawClearIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        using var pen = new Pen(color, 1.8f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        };
+        float cx = bounds.X + (bounds.Width / 2f);
+        float cy = bounds.Y + (bounds.Height / 2f);
+        const float half = 4.5f;
+        g.DrawLine(pen, cx - half, cy - half, cx + half, cy + half);
+        g.DrawLine(pen, cx - half, cy + half, cx + half, cy - half);
     }
 
     private static void DrawPointerIcon(Graphics g, Rectangle bounds, Color color)
@@ -945,6 +1042,8 @@ internal sealed class SettingsForm : Form
         _suppressEvents = true;
         _mouseChordRadio.Checked = _settings.MouseTriggerKind == TriggerKind.Chord;
         _mouseSequenceRadio.Checked = _settings.MouseTriggerKind == TriggerKind.Sequence;
+        _altTabChordRadio.Checked = _settings.AltTabTriggerKind == TriggerKind.Chord;
+        _altTabSequenceRadio.Checked = _settings.AltTabTriggerKind == TriggerKind.Sequence;
         _speedBar.Value = Math.Clamp(_settings.MouseSpeed, 1, 100);
         _startWithWindows.Checked = StartupService.IsEnabled();
         _settings.StartWithWindows = _startWithWindows.Checked;
@@ -1305,13 +1404,14 @@ internal sealed class SettingsForm : Form
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 2,
+                ColumnCount = 3,
                 RowCount = 4,
                 BackColor = TileBack,
                 Padding = new Padding(12, 8, 12, 8),
                 Margin = new Padding(0, 0, 0, 6)
             };
             block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            block.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             block.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             for (int i = 0; i < 4; i++)
             {
@@ -1339,9 +1439,14 @@ internal sealed class SettingsForm : Form
                 restingIconColor: RecordRed,
                 activeIconColor: RecordRed);
             record.Anchor = AnchorStyles.Right;
-            record.Margin = Padding.Empty;
+            record.Margin = new Padding(0, 0, 6, 0);
+            var clear = CreateClearButton($"Clear shortcut for {label}");
+            clear.Anchor = AnchorStyles.Right;
+            clear.Margin = Padding.Empty;
+            clear.Enabled = ShortcutSettings.HasBinding(_settings, RecordTarget.DisplaySwitch, path);
             block.Controls.Add(nameLabel, 0, 0);
             block.Controls.Add(record, 1, 0);
+            block.Controls.Add(clear, 2, 0);
 
             var chord = new RadioButton
             {
@@ -1372,13 +1477,13 @@ internal sealed class SettingsForm : Form
             kindRow.Controls.Add(chord);
             kindRow.Controls.Add(sequence);
             block.Controls.Add(kindRow, 0, 1);
-            block.SetColumnSpan(kindRow, 2);
+            block.SetColumnSpan(kindRow, 3);
 
             var binding = new Label();
             SetBindingValue(binding, mapping.TriggerKind, mapping.Buttons);
             var bindingLine = CreateBindingLine(binding, TileBack);
             block.Controls.Add(bindingLine, 0, 2);
-            block.SetColumnSpan(bindingLine, 2);
+            block.SetColumnSpan(bindingLine, 3);
 
             conflicts.TryGetValue(path, out var conflict);
             var warning = new Label
@@ -1392,7 +1497,7 @@ internal sealed class SettingsForm : Form
                 Margin = new Padding(0, 4, 0, 0)
             };
             block.Controls.Add(warning, 0, 3);
-            block.SetColumnSpan(warning, 2);
+            block.SetColumnSpan(warning, 3);
 
             var controls = new TvShortcutControls
             {
@@ -1401,6 +1506,7 @@ internal sealed class SettingsForm : Form
                 Sequence = sequence,
                 Binding = binding,
                 Record = record,
+                Clear = clear,
                 Warning = warning
             };
             _shortcutControls[path] = controls;
@@ -1428,6 +1534,7 @@ internal sealed class SettingsForm : Form
                 UpdateShortcutBindingLabel(path);
             };
             record.Click += (_, _) => ToggleRecord(RecordTarget.DisplaySwitch, path);
+            clear.Click += (_, _) => ClearBinding(RecordTarget.DisplaySwitch, path);
 
             AddSwitchRow(block);
         }
@@ -1554,6 +1661,15 @@ internal sealed class SettingsForm : Form
                 ? "Hold the buttons, then release…"
                 : "Press the buttons in order…";
         }
+        else if (target == RecordTarget.AltTab)
+        {
+            kind = _settings.AltTabTriggerKind;
+            recordButton = _altTabRecordButton;
+            bindingLabel = _altTabBindingLabel;
+            prompt = kind == TriggerKind.Chord
+                ? "Hold the buttons, then release…"
+                : "Press the buttons in order…";
+        }
         else if (target == RecordTarget.LeftClick)
         {
             kind = TriggerKind.Sequence;
@@ -1625,6 +1741,25 @@ internal sealed class SettingsForm : Form
                 _settings.MouseTriggerKind = e.Kind;
                 _settings.MouseButtons = e.Buttons.ToList();
                 break;
+            case RecordTarget.AltTab:
+                var altTabConflict = ShortcutRules.FindConflict(
+                    _settings,
+                    e.Kind,
+                    e.Buttons,
+                    excludeDisplayPath: null,
+                    excludeMouse: false,
+                    excludeAltTab: true);
+                if (altTabConflict is not null)
+                {
+                    ResetRecordButtons();
+                    RefreshBindingLabels();
+                    SetBindingMessage(_altTabBindingLabel, $"Shortcut already used by {altTabConflict}");
+                    return;
+                }
+
+                _settings.AltTabTriggerKind = e.Kind;
+                _settings.AltTabButtons = e.Buttons.ToList();
+                break;
             case RecordTarget.LeftClick:
                 if (e.Buttons.Count > 0)
                 {
@@ -1673,6 +1808,24 @@ internal sealed class SettingsForm : Form
         Save();
     }
 
+    private void ClearBinding(RecordTarget target, string? displayPath = null)
+    {
+        if (_joystick.IsRecording)
+        {
+            _joystick.CancelRecord();
+            ResetRecordButtons();
+        }
+
+        ShortcutSettings.Clear(_settings, target, displayPath);
+        Save();
+        if (target == RecordTarget.DisplaySwitch)
+        {
+            RebuildSwitchBlocks();
+        }
+
+        RefreshBindingLabels();
+    }
+
     private void OnSwitcherStatus(string _) => UpdateStatus();
 
     private void OnSwitcherBusy()
@@ -1701,6 +1854,10 @@ internal sealed class SettingsForm : Form
         {
             var mapping = _settings.GetOrCreateOverride(path);
             SetBindingValue(controls.Binding, mapping.TriggerKind, mapping.Buttons);
+            controls.Clear.Enabled = ShortcutSettings.HasBinding(
+                _settings,
+                RecordTarget.DisplaySwitch,
+                path);
             if (conflicts.TryGetValue(path, out var conflict))
             {
                 controls.Warning.Text = $"Shortcut conflicts with {conflict} — record a new one.";
@@ -1713,7 +1870,17 @@ internal sealed class SettingsForm : Form
         }
 
         UpdateMouseBindingLabel();
+        UpdateAltTabBindingLabel();
         UpdateClickLabels();
+        UpdateClearButtons();
+    }
+
+    private void UpdateClearButtons()
+    {
+        _mouseClearButton.Enabled = ShortcutSettings.HasBinding(_settings, RecordTarget.Mouse);
+        _altTabClearButton.Enabled = ShortcutSettings.HasBinding(_settings, RecordTarget.AltTab);
+        _leftClickClearButton.Enabled = ShortcutSettings.HasBinding(_settings, RecordTarget.LeftClick);
+        _rightClickClearButton.Enabled = ShortcutSettings.HasBinding(_settings, RecordTarget.RightClick);
     }
 
     private void UpdateShortcutBindingLabel(string path)
@@ -1728,6 +1895,11 @@ internal sealed class SettingsForm : Form
     private void UpdateMouseBindingLabel()
     {
         SetBindingValue(_mouseBindingLabel, _settings.MouseTriggerKind, _settings.MouseButtons);
+    }
+
+    private void UpdateAltTabBindingLabel()
+    {
+        SetBindingValue(_altTabBindingLabel, _settings.AltTabTriggerKind, _settings.AltTabButtons);
     }
 
     private void UpdateClickLabels()
@@ -1789,6 +1961,7 @@ internal sealed class SettingsForm : Form
         }
 
         SetIconButtonState(_mouseRecordButton, false);
+        SetIconButtonState(_altTabRecordButton, false);
         SetIconButtonState(_leftClickRecordButton, false);
         SetIconButtonState(_rightClickRecordButton, false);
     }
@@ -1964,6 +2137,7 @@ internal sealed class SettingsForm : Form
         public required RadioButton Sequence { get; init; }
         public required Label Binding { get; init; }
         public required Button Record { get; init; }
+        public required Button Clear { get; init; }
         public required Label Warning { get; init; }
     }
 }

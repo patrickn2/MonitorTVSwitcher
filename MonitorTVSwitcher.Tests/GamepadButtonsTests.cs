@@ -59,6 +59,45 @@ public class GamepadButtonsTests
     }
 
     [Fact]
+    public void FromAxes_diagonal_stick_presses_only_dominant_direction()
+    {
+        var axes = GamepadButtons.Axes.X | GamepadButtons.Axes.Y;
+        int low = Center + (int)(GamepadButtons.AxisHalfRange * 0.8);
+
+        var horizontally = GamepadButtons.FromAxes(axes, Max, low, Center, Center, Center);
+        Assert.True(Pressed(horizontally, GamepadButtons.LeftStickRight));
+        Assert.False(Pressed(horizontally, GamepadButtons.LeftStickDown));
+        Assert.False(Pressed(horizontally, GamepadButtons.LeftStickUp));
+
+        var vertically = GamepadButtons.FromAxes(axes, low, Max, Center, Center, Center);
+        Assert.False(Pressed(vertically, GamepadButtons.LeftStickRight));
+        Assert.True(Pressed(vertically, GamepadButtons.LeftStickDown));
+    }
+
+    [Fact]
+    public void FromAxes_stick_keeps_previous_direction_near_diagonal_to_avoid_chatter()
+    {
+        var axes = GamepadButtons.Axes.X | GamepadButtons.Axes.Y;
+        int x80 = Center + (int)(GamepadButtons.AxisHalfRange * 0.8);
+        int y50 = Center + (int)(GamepadButtons.AxisHalfRange * 0.5);
+        int x68 = Center + (int)(GamepadButtons.AxisHalfRange * 0.68);
+        int y72 = Center + (int)(GamepadButtons.AxisHalfRange * 0.72);
+        int x55 = Center + (int)(GamepadButtons.AxisHalfRange * 0.55);
+        int y90 = Center + (int)(GamepadButtons.AxisHalfRange * 0.9);
+
+        var right = GamepadButtons.FromAxes(axes, x80, y50, Center, Center, Center);
+        Assert.True(Pressed(right, GamepadButtons.LeftStickRight));
+
+        var nearDiagonal = GamepadButtons.FromAxes(axes, x68, y72, Center, Center, Center, previous: right);
+        Assert.True(Pressed(nearDiagonal, GamepadButtons.LeftStickRight));
+        Assert.False(Pressed(nearDiagonal, GamepadButtons.LeftStickDown));
+
+        var down = GamepadButtons.FromAxes(axes, x55, y90, Center, Center, Center, previous: nearDiagonal);
+        Assert.False(Pressed(down, GamepadButtons.LeftStickRight));
+        Assert.True(Pressed(down, GamepadButtons.LeftStickDown));
+    }
+
+    [Fact]
     public void FromAxes_ignores_axes_the_device_does_not_have()
     {
         // Missing axes read as 0 from DirectInput; they must not become pressed buttons.
@@ -91,6 +130,33 @@ public class GamepadButtonsTests
 
         var released = GamepadButtons.FromAxes(axes, Center, Center, Center, Center, Center, previous: stillHeld);
         Assert.False(Pressed(released, GamepadButtons.LeftTrigger));
+    }
+
+    [Fact]
+    public void ApplySeparateTriggers_allows_both_triggers_down_at_once()
+    {
+        var axes = GamepadButtons.Axes.Z;
+        var previous = GamepadButtons.FromAxes(axes, Center, Center, Center, Center, Center);
+        var buttons = GamepadButtons.FromAxes(axes, Center, Center, Center, Center, Center, previous: previous);
+
+        GamepadButtons.ApplySeparateTriggers(buttons, previous, 255, 255);
+
+        Assert.True(Pressed(buttons, GamepadButtons.LeftTrigger));
+        Assert.True(Pressed(buttons, GamepadButtons.RightTrigger));
+    }
+
+    [Fact]
+    public void ApplySeparateTriggers_releases_between_hysteresis_thresholds()
+    {
+        var previous = new bool[GamepadButtons.TotalButtonCount];
+        previous[GamepadButtons.LeftTrigger] = true;
+        previous[GamepadButtons.RightTrigger] = true;
+        var buttons = new bool[GamepadButtons.TotalButtonCount];
+
+        GamepadButtons.ApplySeparateTriggers(buttons, previous, 100, 110);
+
+        Assert.False(Pressed(buttons, GamepadButtons.LeftTrigger));
+        Assert.True(Pressed(buttons, GamepadButtons.RightTrigger));
     }
 
     [Fact]

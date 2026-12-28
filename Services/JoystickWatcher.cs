@@ -16,6 +16,9 @@ internal sealed class JoystickWatcher : IDisposable
     private IDirectInput8? _directInput;
     private readonly List<TrackedDevice> _devices = [];
     private readonly Dictionary<Guid, bool[]> _previousButtons = [];
+    private readonly Dictionary<Guid, int> _xInputSlots = [];
+    private readonly XInputPadState[] _xInputPads = new XInputPadState[4];
+    private readonly HashSet<Guid> _reportedXInput = [];
 
     private SynchronizationContext? _ui;
     private int _scanInProgress;
@@ -25,6 +28,11 @@ internal sealed class JoystickWatcher : IDisposable
     private readonly ChordWatchState _mouseChord = new();
     private int _mouseSequenceIndex;
     private DateTime _lastMouseSequenceAt = DateTime.MinValue;
+    private readonly ChordWatchState _altTabChord = new();
+    private int _altTabSequenceIndex;
+    private DateTime _altTabLastSequenceAt = DateTime.MinValue;
+    private bool _altTabActive;
+    private AltTabCloseWatchState _altTabCloseState = new();
     private DateTime _chordLastDownAt = DateTime.MinValue;
     private DateTime _recordLastSequenceAt = DateTime.MinValue;
     private readonly Dictionary<string, ShortcutState> _shortcutStates = new(StringComparer.OrdinalIgnoreCase);
@@ -41,6 +49,9 @@ internal sealed class JoystickWatcher : IDisposable
 
     public event Action<string>? SwitchTriggered;
     public event Action? MouseToggleRequested;
+    public event Action? AltTabTriggered;
+    public event Action? AltTabCloseRequested;
+    public event Action? AltTabCancelRequested;
     public event Action<BindingCapturedEventArgs>? BindingCaptured;
     public event Action? DevicesChanged;
 
@@ -138,11 +149,33 @@ internal sealed class JoystickWatcher : IDisposable
         {
             _mouseSequenceIndex = 0;
             _lastMouseSequenceAt = DateTime.MinValue;
+            _altTabSequenceIndex = 0;
+            _altTabLastSequenceAt = DateTime.MinValue;
             foreach (var state in _shortcutStates.Values)
             {
                 state.SequenceIndex = 0;
                 state.LastSequenceAt = DateTime.MinValue;
             }
+        }
+    }
+
+    public bool IsAltTabActive
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _altTabActive;
+            }
+        }
+    }
+
+    public void SetAltTabActive(bool active)
+    {
+        lock (_gate)
+        {
+            _altTabActive = active;
+            _altTabCloseState = new AltTabCloseWatchState { WaitingForInitialRelease = active };
         }
     }
 
@@ -222,6 +255,8 @@ internal sealed class JoystickWatcher : IDisposable
                         tracked.Dispose();
                         _devices.Remove(tracked);
                         _previousButtons.Remove(tracked.Guid);
+                        _xInputSlots.Remove(tracked.Guid);
+                        _reportedXInput.Remove(tracked.Guid);
                     }
                 }
 
@@ -276,6 +311,7 @@ internal sealed class JoystickWatcher : IDisposable
         List<DeviceSnapshot> snapshots = [];
         lock (_gate)
         {
+            var rawDevices = new List<(TrackedDevice Tracked, JoystickState State)>();
             var now = DateTime.UtcNow;
             foreach (var tracked in _devices.ToList())
             {
@@ -301,12 +337,7 @@ internal sealed class JoystickWatcher : IDisposable
                         AppLog.Write($"DirectInput device responsive again: {tracked.Name}");
                     }
 
-                    _previousButtons.TryGetValue(tracked.Guid, out var previous);
-                    snapshots.Add(new DeviceSnapshot(
-                        tracked.Guid,
-                        GamepadButtons.FromState(state, tracked.Axes, previous),
-                        state.X,
-                        state.Y));
+                    rawDevices.Add((tracked, state));
                 }
                 catch (Exception ex)
                 {
@@ -318,16 +349,70 @@ internal sealed class JoystickWatcher : IDisposable
                     }
                 }
             }
+
+            if (rawDevices.Count > 0)
+            {
+                for (int slot = 0; slot < _xInputPads.Length; slot++)
+                {
+                    _xInputPads[slot] = XInputInterop.Poll(slot);
+                }
+
+                var inputs = new List<ControllerInput>(rawDevices.Count);
+                foreach (var (tracked, state) in rawDevices)
+                {
+                    var physical = new bool[GamepadButtons.VirtualButtonBase];
+                    Array.Copy(state.Buttons, physical, Math.Min(state.Buttons.Length, physical.Length));
+                    inputs.Add(new ControllerInput(
+                        tracked.Guid,
+                        physical,
+                        state.X,
+                        state.Y,
+                        state.RotationX,
+                        state.RotationY));
+                }
+
+                ControllerMatcher.AssignSlots(inputs, _xInputPads, _xInputSlots);
+
+                foreach (var (tracked, state) in rawDevices)
+                {
+                    _previousButtons.TryGetValue(tracked.Guid, out var previous);
+                    var buttons = GamepadButtons.FromState(state, tracked.Axes, previous);
+                    if (_xInputSlots.TryGetValue(tracked.Guid, out int slot)
+                        && slot >= 0
+                        && slot < _xInputPads.Length
+                        && _xInputPads[slot].Connected)
+                    {
+                        var pad = _xInputPads[slot];
+                        GamepadButtons.ApplySeparateTriggers(
+                            buttons,
+                            previous,
+                            pad.LeftTrigger,
+                            pad.RightTrigger);
+                        if (_reportedXInput.Add(tracked.Guid))
+                        {
+                            AppLog.Write($"Using separate XInput trigger values for {tracked.Name} (slot {slot}).");
+                        }
+                    }
+
+                    snapshots.Add(new DeviceSnapshot(
+                        tracked.Guid,
+                        buttons,
+                        state.X,
+                        state.Y));
+                }
+            }
         }
 
         if (snapshots.Count == 0)
         {
+            CancelAltTabIfActive();
             Mouse?.ReleaseButtons();
             return;
         }
 
         if (IsRecording)
         {
+            CancelAltTabIfActive();
             HandleRecording(snapshots);
             StorePrevious(snapshots);
             return;
@@ -335,6 +420,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (IsBusy)
         {
+            CancelAltTabIfActive();
             ResetSequence();
             Mouse?.ReleaseButtons();
             StorePrevious(snapshots);
@@ -343,6 +429,18 @@ internal sealed class JoystickWatcher : IDisposable
 
         var settings = CurrentSettings;
         bool mouseEnabled = Mouse is { Enabled: true };
+        bool altTabClose = false;
+        if (IsAltTabActive)
+        {
+            var altTabSnapshots = new List<(Guid Device, bool[] Pressed, bool[]? Previous)>(snapshots.Count);
+            foreach (var snapshot in snapshots)
+            {
+                _previousButtons.TryGetValue(snapshot.Guid, out var previousButtons);
+                altTabSnapshots.Add((snapshot.Guid, snapshot.Buttons, previousButtons));
+            }
+
+            altTabClose = UpdateAltTabClose(altTabSnapshots, _altTabCloseState);
+        }
 
         var toggleSnapshots = mouseEnabled
             ? WithoutClickButtons(snapshots)
@@ -373,11 +471,39 @@ internal sealed class JoystickWatcher : IDisposable
             ApplyMouse(snapshots);
         }
 
+        if (altTabClose)
+        {
+            AltTabCloseRequested?.Invoke();
+        }
+
         if (mouseToggled)
         {
             ResetSequence();
             StorePrevious(snapshots);
             return;
+        }
+
+        if (!IsAltTabActive && settings.AltTabButtons.Count > 0)
+        {
+            bool altTabSuperset = ShortcutRules.HasStrictSupersetChord(
+                settings,
+                settings.AltTabTriggerKind,
+                settings.AltTabButtons);
+            bool altTabTriggered = TryTrigger(
+                settings.AltTabButtons,
+                settings.AltTabTriggerKind,
+                snapshots,
+                _altTabChord,
+                altTabSuperset,
+                ref _altTabSequenceIndex,
+                ref _altTabLastSequenceAt);
+            if (altTabTriggered)
+            {
+                SuppressAllChordGestures();
+                AltTabTriggered?.Invoke();
+                StorePrevious(snapshots);
+                return;
+            }
         }
 
         var displaySnapshots = mouseEnabled
@@ -732,6 +858,9 @@ internal sealed class JoystickWatcher : IDisposable
             _mouseChord.Pending = false;
             _mouseChord.Blocked = true;
             _mouseChord.Armed = false;
+            _altTabChord.Pending = false;
+            _altTabChord.Blocked = true;
+            _altTabChord.Armed = false;
             foreach (var state in _shortcutStates.Values)
             {
                 state.Chord.Pending = false;
@@ -739,6 +868,118 @@ internal sealed class JoystickWatcher : IDisposable
                 state.Chord.Armed = false;
             }
         }
+    }
+
+    private void CancelAltTabIfActive()
+    {
+        if (IsAltTabActive)
+        {
+            AltTabCancelRequested?.Invoke();
+        }
+    }
+
+    internal static bool UpdateAltTabClose(
+        IReadOnlyList<(Guid Device, bool[] Pressed, bool[]? Previous)> snapshots,
+        AltTabCloseWatchState state)
+    {
+        bool anyDown = false;
+        foreach (var snapshot in snapshots)
+        {
+            for (int i = 0; i < snapshot.Pressed.Length; i++)
+            {
+                if (snapshot.Pressed[i] && !GamepadButtons.IsStickDirection(i))
+                {
+                    anyDown = true;
+                    break;
+                }
+            }
+
+            if (anyDown)
+            {
+                break;
+            }
+        }
+
+        if (state.WaitingForInitialRelease)
+        {
+            if (!anyDown)
+            {
+                state.WaitingForInitialRelease = false;
+                state.Armed = true;
+            }
+
+            return false;
+        }
+
+        if (state.ClosePending)
+        {
+            bool devicePresent = false;
+            foreach (var snapshot in snapshots)
+            {
+                if (snapshot.Device != state.PendingDevice)
+                {
+                    continue;
+                }
+
+                devicePresent = true;
+                if (state.PendingButton >= 0
+                    && state.PendingButton < snapshot.Pressed.Length
+                    && !snapshot.Pressed[state.PendingButton])
+                {
+                    ResetAltTabClose(state);
+                    return true;
+                }
+            }
+
+            if (!devicePresent)
+            {
+                ResetAltTabClose(state);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (!state.Armed)
+        {
+            return false;
+        }
+
+        foreach (var snapshot in snapshots)
+        {
+            if (snapshot.Previous is null)
+            {
+                continue;
+            }
+
+            int count = Math.Min(snapshot.Pressed.Length, snapshot.Previous.Length);
+            for (int i = 0; i < count; i++)
+            {
+                if (GamepadButtons.IsStickDirection(i))
+                {
+                    continue;
+                }
+
+                if (snapshot.Pressed[i] && !snapshot.Previous[i])
+                {
+                    state.Armed = false;
+                    state.ClosePending = true;
+                    state.PendingButton = i;
+                    state.PendingDevice = snapshot.Device;
+                    return false;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static void ResetAltTabClose(AltTabCloseWatchState state)
+    {
+        state.ClosePending = false;
+        state.PendingButton = -1;
+        state.PendingDevice = Guid.Empty;
+        state.Armed = true;
     }
 
     private bool UpdateSequence(
@@ -865,6 +1106,15 @@ internal sealed class JoystickWatcher : IDisposable
         public bool Armed = true;
         public bool Pending;
         public bool Blocked;
+    }
+
+    internal sealed class AltTabCloseWatchState
+    {
+        public bool WaitingForInitialRelease = true;
+        public bool Armed;
+        public bool ClosePending;
+        public Guid PendingDevice = Guid.Empty;
+        public int PendingButton = -1;
     }
 
     private sealed class ShortcutState

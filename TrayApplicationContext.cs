@@ -1,5 +1,6 @@
 using MonitorTVSwitcher.Forms;
 using MonitorTVSwitcher.Models;
+using MonitorTVSwitcher.Native;
 using MonitorTVSwitcher.Services;
 
 namespace MonitorTVSwitcher;
@@ -13,6 +14,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly JoystickWatcher _joystick;
     private readonly DisplaySwitchService _switcher;
     private readonly GamepadMouseService _mouse;
+    private readonly AltTabService _altTab;
     private readonly Icon _icon;
     private readonly System.Windows.Forms.Timer _deviceDebounce;
     private AppSettings _settings;
@@ -37,6 +39,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Speed = _settings.MouseSpeed
         };
+        _altTab = new AltTabService(
+            () =>
+            {
+                SendInputInterop.AltDown();
+                SendInputInterop.TapTab();
+            },
+            SendInputInterop.AltUp);
         _joystick.Mouse = _mouse;
         _switcher = new DisplaySwitchService(_joystick);
         TryMigrateLegacyShortcut();
@@ -83,6 +92,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _switcher.ToggleFromJoystick(targetPath);
         };
         _joystick.MouseToggleRequested += ToggleMouseMode;
+        _joystick.AltTabTriggered += OpenAltTab;
+        _joystick.AltTabCloseRequested += () => CloseAltTab("button");
+        _joystick.AltTabCancelRequested += () => CloseAltTab("cancel");
         _mouse.EnabledChanged += OnMouseEnabledChanged;
         _switcher.BusyChanged += UpdateTooltip;
         _switcher.StatusChanged += status =>
@@ -210,6 +222,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
+    private void OpenAltTab()
+    {
+        _altTab.Open();
+        _joystick.SetAltTabActive(_altTab.IsActive);
+        if (_altTab.IsActive)
+        {
+            AppLog.Write("Alt+Tab opened from controller shortcut.");
+        }
+    }
+
+    private void CloseAltTab(string reason)
+    {
+        _joystick.SetAltTabActive(false);
+        if (_altTab.IsActive)
+        {
+            _altTab.Close();
+            AppLog.Write($"Alt+Tab closed ({reason}).");
+        }
+    }
+
     private void UpdateTooltip()
     {
         string text = _switcher.IsBusy
@@ -223,6 +255,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         _exiting = true;
+        CloseAltTab("exit");
         _notifyIcon.Visible = false;
         base.ExitThreadCore();
     }
@@ -232,6 +265,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             _exiting = true;
+            CloseAltTab("exit");
             _deviceDebounce.Dispose();
             _mouse.Enabled = false;
             _joystick.Dispose();

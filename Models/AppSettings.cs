@@ -6,6 +6,8 @@ public sealed class AppSettings
     public List<int> Buttons { get; set; } = [];
     public TriggerKind MouseTriggerKind { get; set; } = TriggerKind.Chord;
     public List<int> MouseButtons { get; set; } = [];
+    public TriggerKind AltTabTriggerKind { get; set; } = TriggerKind.Chord;
+    public List<int> AltTabButtons { get; set; } = [];
     public int MouseLeftButton { get; set; } = 0;
     public int MouseRightButton { get; set; } = 1;
     public int MouseSpeed { get; set; } = 50;

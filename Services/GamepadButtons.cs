@@ -27,6 +27,11 @@ internal static class GamepadButtons
     private const double PressThreshold = 0.5;
     private const double ReleaseThreshold = 0.4;
 
+    // When a stick is near a diagonal, keep the direction that is already held
+    // until the other axis clearly wins. This stops the virtual direction from
+    // flickering between two buttons and breaking exact chord matching.
+    private const double DominanceMargin = 0.05;
+
     [Flags]
     internal enum Axes
     {
@@ -112,31 +117,56 @@ internal static class GamepadButtons
             SetAxisButton(buttons, RightTrigger, z, positive: false, previous);
         }
 
-        if (axes.HasFlag(Axes.X))
+        bool hasX = axes.HasFlag(Axes.X);
+        bool hasY = axes.HasFlag(Axes.Y);
+        if (hasX || hasY)
         {
-            SetAxisButton(buttons, LeftStickLeft, x, positive: false, previous);
-            SetAxisButton(buttons, LeftStickRight, x, positive: true, previous);
+            SetStickButtons(
+                buttons,
+                hasX,
+                hasX ? NormalizeAxis(x) : 0,
+                hasY,
+                hasY ? NormalizeAxis(y) : 0,
+                LeftStickLeft,
+                LeftStickRight,
+                LeftStickUp,
+                LeftStickDown,
+                previous);
         }
 
-        if (axes.HasFlag(Axes.Y))
+        bool hasRotationX = axes.HasFlag(Axes.RotationX);
+        bool hasRotationY = axes.HasFlag(Axes.RotationY);
+        if (hasRotationX || hasRotationY)
         {
-            SetAxisButton(buttons, LeftStickUp, y, positive: false, previous);
-            SetAxisButton(buttons, LeftStickDown, y, positive: true, previous);
-        }
-
-        if (axes.HasFlag(Axes.RotationX))
-        {
-            SetAxisButton(buttons, RightStickLeft, rotationX, positive: false, previous);
-            SetAxisButton(buttons, RightStickRight, rotationX, positive: true, previous);
-        }
-
-        if (axes.HasFlag(Axes.RotationY))
-        {
-            SetAxisButton(buttons, RightStickUp, rotationY, positive: false, previous);
-            SetAxisButton(buttons, RightStickDown, rotationY, positive: true, previous);
+            SetStickButtons(
+                buttons,
+                hasRotationX,
+                hasRotationX ? NormalizeAxis(rotationX) : 0,
+                hasRotationY,
+                hasRotationY ? NormalizeAxis(rotationY) : 0,
+                RightStickLeft,
+                RightStickRight,
+                RightStickUp,
+                RightStickDown,
+                previous);
         }
 
         return buttons;
+    }
+
+    public static void ApplySeparateTriggers(
+        bool[] buttons,
+        bool[]? previous,
+        int leftValue,
+        int rightValue)
+    {
+        SetNormalizedButton(buttons, LeftTrigger, Math.Clamp(leftValue / 255.0, 0.0, 1.0), previous);
+        SetNormalizedButton(buttons, RightTrigger, Math.Clamp(rightValue / 255.0, 0.0, 1.0), previous);
+    }
+
+    public static bool IsStickDirection(int index)
+    {
+        return index >= LeftStickLeft && index <= RightStickDown;
     }
 
     public static string GetDisplayName(int index)
@@ -174,6 +204,93 @@ internal static class GamepadButtons
         "Right Stick Button"
     ];
 
+    private static double NormalizeAxis(int value)
+    {
+        return Math.Clamp((value - AxisCenter) / (double)AxisHalfRange, -1.0, 1.0);
+    }
+
+    private static void SetStickButtons(
+        bool[] buttons,
+        bool hasHorizontal,
+        double horizontal,
+        bool hasVertical,
+        double vertical,
+        int horizontalNegativeIndex,
+        int horizontalPositiveIndex,
+        int verticalNegativeIndex,
+        int verticalPositiveIndex,
+        bool[]? previous)
+    {
+        buttons[horizontalNegativeIndex] = false;
+        buttons[horizontalPositiveIndex] = false;
+        buttons[verticalNegativeIndex] = false;
+        buttons[verticalPositiveIndex] = false;
+
+        bool wasHorizontalNegative = IsPressed(previous, horizontalNegativeIndex);
+        bool wasHorizontalPositive = IsPressed(previous, horizontalPositiveIndex);
+        bool wasVerticalNegative = IsPressed(previous, verticalNegativeIndex);
+        bool wasVerticalPositive = IsPressed(previous, verticalPositiveIndex);
+
+        bool horizontalNegative = hasHorizontal
+            && -horizontal >= (wasHorizontalNegative ? ReleaseThreshold : PressThreshold);
+        bool horizontalPositive = hasHorizontal
+            && horizontal >= (wasHorizontalPositive ? ReleaseThreshold : PressThreshold);
+        bool verticalNegative = hasVertical
+            && -vertical >= (wasVerticalNegative ? ReleaseThreshold : PressThreshold);
+        bool verticalPositive = hasVertical
+            && vertical >= (wasVerticalPositive ? ReleaseThreshold : PressThreshold);
+
+        int horizontalDirection = horizontalNegative ? -1 : horizontalPositive ? 1 : 0;
+        int verticalDirection = verticalNegative ? -1 : verticalPositive ? 1 : 0;
+        if (horizontalDirection == 0 && verticalDirection == 0)
+        {
+            return;
+        }
+
+        bool chooseHorizontal;
+        if (horizontalDirection == 0)
+        {
+            chooseHorizontal = false;
+        }
+        else if (verticalDirection == 0)
+        {
+            chooseHorizontal = true;
+        }
+        else
+        {
+            double horizontalMagnitude = Math.Abs(horizontal);
+            double verticalMagnitude = Math.Abs(vertical);
+            bool wasHorizontal = wasHorizontalNegative || wasHorizontalPositive;
+            bool wasVertical = wasVerticalNegative || wasVerticalPositive;
+            if (wasHorizontal && !wasVertical)
+            {
+                chooseHorizontal = horizontalMagnitude + DominanceMargin >= verticalMagnitude;
+            }
+            else if (wasVertical && !wasHorizontal)
+            {
+                chooseHorizontal = horizontalMagnitude > verticalMagnitude + DominanceMargin;
+            }
+            else
+            {
+                chooseHorizontal = horizontalMagnitude >= verticalMagnitude;
+            }
+        }
+
+        if (chooseHorizontal)
+        {
+            buttons[horizontalDirection < 0 ? horizontalNegativeIndex : horizontalPositiveIndex] = true;
+        }
+        else
+        {
+            buttons[verticalDirection < 0 ? verticalNegativeIndex : verticalPositiveIndex] = true;
+        }
+    }
+
+    private static bool IsPressed(bool[]? buttons, int index)
+    {
+        return buttons is not null && index < buttons.Length && buttons[index];
+    }
+
     private static void SetAxisButton(
         bool[] buttons,
         int index,
@@ -181,13 +298,22 @@ internal static class GamepadButtons
         bool positive,
         bool[]? previous)
     {
-        double normalized = (value - AxisCenter) / (double)AxisHalfRange;
+        double normalized = NormalizeAxis(value);
         if (!positive)
         {
             normalized = -normalized;
         }
 
-        bool wasDown = previous is not null && index < previous.Length && previous[index];
+        SetNormalizedButton(buttons, index, normalized, previous);
+    }
+
+    private static void SetNormalizedButton(
+        bool[] buttons,
+        int index,
+        double normalized,
+        bool[]? previous)
+    {
+        bool wasDown = IsPressed(previous, index);
         double threshold = wasDown ? ReleaseThreshold : PressThreshold;
         buttons[index] = normalized >= threshold;
     }
