@@ -60,8 +60,8 @@ Additional rules:
   enum strings; old `settings.json` files must still load.
 - Keep the existing settings window icon/gamepad-mouse title-bar handling and
   hide-on-close behavior.
-- Recording must tolerate staggered chord releases (`ChordReleaseGraceMs`)
-  and sequences (`SequenceTimeoutMs`).
+- Recording must tolerate staggered chord releases (`ChordReleaseGraceMs = 300`
+  in `JoystickWatcher`) and sequences (`SequenceTimeoutMs = 800`).
 - Switching must keep using the existing `DisplayService.SetExclusive`,
   mode/HDR, and audio pipeline.
 
@@ -105,8 +105,11 @@ and:
 - the display is not currently connected and its override `Role` is not
   `DisplayRole.Monitor` (Auto or Tv).
 
-Changing a display's role to Monitor hides and disables its shortcut without
-deleting the saved buttons; changing back to TV/Auto restores it.
+Changing a display's role to Monitor clears that display's saved shortcut, so
+a hidden binding cannot later resurface or block another TV from recording it.
+Changing the role back to TV/Auto starts with no shortcut. Offline overrides
+with saved shortcuts (Role Auto/Tv) remain active so an unavailable target can
+still fall back to the monitor.
 
 ### Matching (`Services/JoystickWatcher.cs`)
 
@@ -120,9 +123,17 @@ deleting the saved buttons; changing back to TV/Auto restores it.
   being recorded. `BindingCaptured` carries buttons, target type, and display
   path so `SettingsForm` applies the captured buttons to the right TV.
 - Conflict rules (`ShortcutRules` helper): a captured binding is rejected with
-  a message if it is equivalent to another TV shortcut or the mouse toggle
-  shortcut. Chord equivalence ignores button order; sequence equivalence
-  compares the ordered list.
+  a message naming the conflict if it is equivalent to any other saved TV
+  shortcut (including offline TVs) or the mouse toggle shortcut. Two sequences
+  conflict only when their ordered lists match; if either binding is a chord,
+  they conflict when they use the same button set (chord order is ignored, and
+  one-button Chord/Sequence conflict).
+- Conflicts from manual edits, legacy data, or migration are also enforced
+  outside the Record button: at runtime, TV shortcuts that conflict with
+  another TV shortcut are suppressed (never fired) and their Settings block
+  shows a warning until re-recorded; a TV shortcut conflicting with the mouse
+  shortcut stays suppressed behind the existing mouse-first precedence and is
+  flagged the same way. No conflicting TV shortcut may silently fire.
 
 ### Switching (`Services/DisplaySwitchService.cs` + planner)
 
@@ -133,11 +144,10 @@ no-op, so it can be unit tested without Win32 enumeration.
 - `ToggleFromJoystick(string targetDevicePath)` calls the planner, logs the
   decision, then reuses `SwitchTo(path)` for a switch or sets status for a
   stay/unavailable outcome.
-- Monitor lookup: connected display resolved as `DisplayRole.Monitor`; prefer
-  primary if somehow multiple; fallback to first non-target display only when
-  no display resolves as Monitor? **Call:** prefer an explicit/auto Monitor,
-  then primary, otherwise stay with "No monitor display is available." so we
-  never target an arbitrary TV as the return monitor.
+- Monitor lookup: the return monitor must be a connected display resolved as
+  `DisplayRole.Monitor`; if several, prefer the primary one. Never fall back to
+  a display resolved as TV, even if it is primary. If none resolves as Monitor,
+  stay with "No monitor display is available."
 - Existing `PerformSwitch` stays: `LastMonitorPlaybackDeviceId` is captured
   when leaving the monitor, TV audio is applied per TV mapping, and returning
   to the monitor restores the saved playback device.
@@ -153,7 +163,8 @@ no-op, so it can be unit tested without Win32 enumeration.
 - Recording is per TV. Starting a recording on one TV cancels any other active
   recording. Hiding/closing Settings cancels recording as today.
 - Changing a display's role rebuilds the switch blocks so a display becoming/
-  leaving TV updates the UI immediately.
+  leaving TV updates the UI immediately. Changing a role to Monitor clears its
+  saved shortcut (and role changes re-run conflict validation for saved data).
 - If the blocks exceed available space, the form/group scrolls; existing
   Displays table behavior stays.
 - Save on every change as today.
@@ -189,9 +200,13 @@ displays)`):
   - on TV A, TV B available, trigger B → TV B
   - on TV A, TV B not connected, trigger B → monitor
   - on monitor, TV B not connected, trigger B → stay/unavailable
+  - primary display resolves as TV and no display resolves as Monitor →
+    stay/error (never treat TV as monitor)
   - on TV A, trigger A, no monitor available → stay/error
 - Unit tests for `ShortcutRules`: chord order-insensitive equivalence,
-  sequence order-sensitive equivalence, conflict against mouse shortcut.
+  sequence order-sensitive equivalence, one-button Chord/Sequence conflict,
+  cross-kind chord/sequence set conflict, conflict against mouse shortcut,
+  and runtime suppression of conflicting TV shortcuts.
 - Existing AudioService tests must keep passing.
 - Manual: build Release, run tests, launch app, open Settings, record/verify
   per-TV blocks, trigger monitor↔TV switch on the available TV; unit tests
