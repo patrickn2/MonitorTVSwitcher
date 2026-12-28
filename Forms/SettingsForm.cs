@@ -1822,10 +1822,8 @@ internal sealed class SettingsForm : Form
         {
             RebuildSwitchBlocks();
         }
-        else
-        {
-            RefreshBindingLabels();
-        }
+
+        RefreshBindingLabels();
     }
 
     private void OnSwitcherStatus(string _) => UpdateStatus();
