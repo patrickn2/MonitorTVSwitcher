@@ -16,6 +16,9 @@ implement window navigation; Windows handles that once Alt+Tab is held open.
   click buttons: any controller button pressed and then released releases Alt
   right after that button's release. The switch confirms the selected window
   (or restores the selection after a click).
+- Moving an analog stick while the switcher is open does not release Alt;
+  stick-direction virtual buttons are ignored by the close watcher, so the
+  stick can move the Windows selection without closing the switcher.
 - The release of the buttons used to open the switcher is ignored, so
   letting go of the opening chord does not close it.
 - If the app exits while Alt is held, it releases Alt.

@@ -7,7 +7,7 @@ A Windows tray app that switches your PC between a **monitor** and your **TVs** 
 ## Screenshots
 
 <p>
-  <img src="Assets/screenshot-settings-2.png" alt="Settings window: monitor switch, display roles, and sound" width="620">
+  <img src="Assets/screenshot-settings-2.png" alt="Settings window: TV shortcuts, mouse control, Alt+Tab, display roles, and sound" width="620">
 </p>
 
 <p>
@@ -41,22 +41,35 @@ Re-check the installer yourself on [VirusTotal](https://www.virustotal.com/gui/f
 
 The app stays in the notification area.
 
-- **Monitor switch** — record one shortcut per TV (a button combination to hold together, or a sequence to press in order). Pressing a TV's shortcut switches to that TV; pressing it again while on that TV returns to the monitor. Pressing another TV's shortcut jumps to that TV when it is connected, or returns to the monitor when it is not.
+- **TV shortcuts** — record one shortcut per TV (a button combination to hold together, or a sequence to press in order). Pressing a TV's shortcut switches to that TV; pressing it again while on that TV returns to the monitor. Pressing another TV's shortcut jumps to that TV when it is connected, or returns to the monitor when it is not.
 - **Tray menu** — pick a display by name.
-- **Settings** — mark each screen as Auto, TV, or Monitor, and optionally pin a sound device to that screen.
+- **Settings** — mark each screen as Auto, TV, or Monitor, and optionally pin a sound device to that screen. Every recorded shortcut has a clear (**×**) button next to its record button, so you can remove a binding without recording a new one.
+
+Buttons, triggers (**LT** / **RT**), and stick directions can all be used in shortcuts. In Combination mode, analog triggers and sticks use hysteresis and a dominant-direction rule so leaning slightly off-axis or holding both triggers together does not break a combination.
 
 ### Mouse control
 
-A second recorded shortcut (combination or sequence, same as the monitor switch) toggles mouse mode on any screen:
+A recorded shortcut (combination or sequence, same as the TV shortcuts) toggles mouse mode on any screen:
 
 - **Left stick** moves the pointer.
 - Record which buttons are **left click** and **right click** (hold to drag).
 - **Pointer speed** is adjustable in Settings.
 - **Test mouse** in Settings turns the pointer on immediately so you can try stick, clicks, and speed.
 - The same shortcut turns it off.
-- Display switching still works while mouse mode is on, from the monitor switch shortcuts, the tray menu, or Settings. Click buttons are left out of the display-switch shortcuts so a click does not also count as a switch button. Settings Switch buttons disable only while a switch is already running.
+- Display switching still works while mouse mode is on, from the TV shortcuts, the tray menu, or Settings. Click buttons are left out of the display-switch shortcuts so a click does not also count as a switch button. Settings Switch buttons disable only while a switch is already running.
 
 Record the mouse shortcut and click buttons in **Settings → Mouse control**.
+
+### Alt+Tab
+
+A dedicated recorded shortcut (combination or sequence) opens the Windows **Alt+Tab** switcher and holds **Alt**:
+
+- Press your Alt+Tab shortcut to open the switcher; **Alt** stays held so the switcher stays visible.
+- Use the **left analog stick** (or any input Windows accepts) to move the selection. Moving the stick inside the switcher does not close it.
+- Press and release any physical controller button or trigger to release **Alt** and confirm the highlighted window.
+- Releasing the buttons that opened the switcher is ignored, so letting go of the opening chord does not close it.
+
+Record the Alt+Tab shortcut in **Settings → Alt+Tab**.
 
 When you switch:
 
