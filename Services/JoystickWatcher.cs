@@ -16,6 +16,9 @@ internal sealed class JoystickWatcher : IDisposable
     private IDirectInput8? _directInput;
     private readonly List<TrackedDevice> _devices = [];
     private readonly Dictionary<Guid, bool[]> _previousButtons = [];
+    private readonly Dictionary<Guid, int> _xInputSlots = [];
+    private readonly XInputPadState[] _xInputPads = new XInputPadState[4];
+    private readonly HashSet<Guid> _reportedXInput = [];
 
     private SynchronizationContext? _ui;
     private int _scanInProgress;
@@ -252,6 +255,8 @@ internal sealed class JoystickWatcher : IDisposable
                         tracked.Dispose();
                         _devices.Remove(tracked);
                         _previousButtons.Remove(tracked.Guid);
+                        _xInputSlots.Remove(tracked.Guid);
+                        _reportedXInput.Remove(tracked.Guid);
                     }
                 }
 
@@ -306,6 +311,7 @@ internal sealed class JoystickWatcher : IDisposable
         List<DeviceSnapshot> snapshots = [];
         lock (_gate)
         {
+            var rawDevices = new List<(TrackedDevice Tracked, JoystickState State)>();
             var now = DateTime.UtcNow;
             foreach (var tracked in _devices.ToList())
             {
@@ -331,12 +337,7 @@ internal sealed class JoystickWatcher : IDisposable
                         AppLog.Write($"DirectInput device responsive again: {tracked.Name}");
                     }
 
-                    _previousButtons.TryGetValue(tracked.Guid, out var previous);
-                    snapshots.Add(new DeviceSnapshot(
-                        tracked.Guid,
-                        GamepadButtons.FromState(state, tracked.Axes, previous),
-                        state.X,
-                        state.Y));
+                    rawDevices.Add((tracked, state));
                 }
                 catch (Exception ex)
                 {
@@ -346,6 +347,58 @@ internal sealed class JoystickWatcher : IDisposable
                         tracked.Healthy = false;
                         AppLog.Write($"DirectInput poll failed: {ex.Message}");
                     }
+                }
+            }
+
+            if (rawDevices.Count > 0)
+            {
+                for (int slot = 0; slot < _xInputPads.Length; slot++)
+                {
+                    _xInputPads[slot] = XInputInterop.Poll(slot);
+                }
+
+                var inputs = new List<ControllerInput>(rawDevices.Count);
+                foreach (var (tracked, state) in rawDevices)
+                {
+                    var physical = new bool[GamepadButtons.VirtualButtonBase];
+                    Array.Copy(state.Buttons, physical, Math.Min(state.Buttons.Length, physical.Length));
+                    inputs.Add(new ControllerInput(
+                        tracked.Guid,
+                        physical,
+                        state.X,
+                        state.Y,
+                        state.RotationX,
+                        state.RotationY));
+                }
+
+                ControllerMatcher.AssignSlots(inputs, _xInputPads, _xInputSlots);
+
+                foreach (var (tracked, state) in rawDevices)
+                {
+                    _previousButtons.TryGetValue(tracked.Guid, out var previous);
+                    var buttons = GamepadButtons.FromState(state, tracked.Axes, previous);
+                    if (_xInputSlots.TryGetValue(tracked.Guid, out int slot)
+                        && slot >= 0
+                        && slot < _xInputPads.Length
+                        && _xInputPads[slot].Connected)
+                    {
+                        var pad = _xInputPads[slot];
+                        GamepadButtons.ApplySeparateTriggers(
+                            buttons,
+                            previous,
+                            pad.LeftTrigger,
+                            pad.RightTrigger);
+                        if (_reportedXInput.Add(tracked.Guid))
+                        {
+                            AppLog.Write($"Using separate XInput trigger values for {tracked.Name} (slot {slot}).");
+                        }
+                    }
+
+                    snapshots.Add(new DeviceSnapshot(
+                        tracked.Guid,
+                        buttons,
+                        state.X,
+                        state.Y));
                 }
             }
         }
@@ -834,7 +887,7 @@ internal sealed class JoystickWatcher : IDisposable
         {
             for (int i = 0; i < snapshot.Pressed.Length; i++)
             {
-                if (snapshot.Pressed[i])
+                if (snapshot.Pressed[i] && !GamepadButtons.IsStickDirection(i))
                 {
                     anyDown = true;
                     break;
@@ -902,6 +955,11 @@ internal sealed class JoystickWatcher : IDisposable
             int count = Math.Min(snapshot.Pressed.Length, snapshot.Previous.Length);
             for (int i = 0; i < count; i++)
             {
+                if (GamepadButtons.IsStickDirection(i))
+                {
+                    continue;
+                }
+
                 if (snapshot.Pressed[i] && !snapshot.Previous[i])
                 {
                     state.Armed = false;

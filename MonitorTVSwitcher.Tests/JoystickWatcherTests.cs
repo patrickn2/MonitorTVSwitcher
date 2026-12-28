@@ -44,6 +44,43 @@ public class JoystickWatcherTests
     }
 
     [Fact]
+    public void UpdateChord_matches_button_plus_stick_direction_when_stick_is_slightly_off_axis()
+    {
+        var physical = new bool[32];
+        physical[0] = true; // A
+        var buttons = GamepadButtons.FromAxes(
+            GamepadButtons.Axes.X | GamepadButtons.Axes.Y,
+            60000,
+            55000,
+            GamepadButtons.AxisCenter,
+            GamepadButtons.AxisCenter,
+            GamepadButtons.AxisCenter,
+            physical);
+        var state = new JoystickWatcher.ChordWatchState();
+
+        Assert.True(JoystickWatcher.UpdateChord(
+            [0, GamepadButtons.LeftStickRight],
+            buttons,
+            hasStrictSuperset: false,
+            state));
+    }
+
+    [Fact]
+    public void UpdateChord_matches_opposite_triggers_when_separate_trigger_values_are_available()
+    {
+        var previous = new bool[GamepadButtons.TotalButtonCount];
+        var buttons = new bool[GamepadButtons.TotalButtonCount];
+        GamepadButtons.ApplySeparateTriggers(buttons, previous, 255, 255);
+        var state = new JoystickWatcher.ChordWatchState();
+
+        Assert.True(JoystickWatcher.UpdateChord(
+            [GamepadButtons.LeftTrigger, GamepadButtons.RightTrigger],
+            buttons,
+            hasStrictSuperset: false,
+            state));
+    }
+
+    [Fact]
     public void UpdateChord_without_superset_triggers_immediately_and_rearms_after_release()
     {
         var state = new JoystickWatcher.ChordWatchState();
@@ -90,6 +127,47 @@ public class JoystickWatcherTests
         Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(), hasStrictSuperset: true, state));
         Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, state));
         Assert.True(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5), hasStrictSuperset: true, state));
+    }
+
+    private static bool[] FullButtons(params int[] pressed)
+    {
+        var buttons = new bool[GamepadButtons.TotalButtonCount];
+        foreach (int index in pressed)
+        {
+            buttons[index] = true;
+        }
+
+        return buttons;
+    }
+
+    [Fact]
+    public void AltTab_close_ignores_analog_stick_movement()
+    {
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+        bool[] idle = FullButtons();
+        bool[] stickRight = FullButtons(GamepadButtons.LeftStickRight);
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(idle, idle), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(stickRight, idle), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(FullButtons(GamepadButtons.LeftStickDown), stickRight), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(idle, FullButtons(GamepadButtons.LeftStickDown)), state));
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(FullButtons(5), idle), state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(One(idle, FullButtons(5)), state));
+    }
+
+    [Fact]
+    public void AltTab_close_waits_for_physical_button_even_if_stick_is_released_first()
+    {
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+        bool[] idle = FullButtons();
+        bool[] stick = FullButtons(GamepadButtons.LeftStickRight);
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(idle, idle), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(stick, idle), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(FullButtons(GamepadButtons.LeftStickRight, 5), stick), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(FullButtons(5), FullButtons(GamepadButtons.LeftStickRight, 5)), state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(One(idle, FullButtons(5)), state));
     }
 
     private static IReadOnlyList<(Guid Device, bool[] Pressed, bool[]? Previous)> One(
