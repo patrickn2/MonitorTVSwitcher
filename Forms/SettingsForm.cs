@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using MonitorTVSwitcher.Models;
 using MonitorTVSwitcher.Services;
@@ -13,6 +14,9 @@ internal sealed class SettingsForm : Form
     private static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
     private static readonly Color Accent = Color.FromArgb(37, 99, 235);
     private static readonly Color AccentHover = Color.FromArgb(29, 78, 216);
+    private static readonly Color RecordRed = Color.FromArgb(220, 38, 38);
+    private static readonly Font BindingValueFont = new("Segoe UI", 10.5F, FontStyle.Bold);
+    private static readonly Font BindingTextFont = new("Segoe UI", 9F);
 
     private readonly JoystickWatcher _joystick;
     private readonly DisplaySwitchService _switcher;
@@ -24,12 +28,13 @@ internal sealed class SettingsForm : Form
     private TableLayoutPanel _displayTable = null!;
     private readonly RadioButton _mouseChordRadio = new() { Text = "Combination (hold together)", AutoSize = true };
     private readonly RadioButton _mouseSequenceRadio = new() { Text = "Sequence (press in order)", AutoSize = true };
+    private readonly ToolTip _toolTip = new() { AutoPopDelay = 5000, InitialDelay = 400, ReshowDelay = 100 };
     private readonly Label _mouseBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
-    private readonly Button _mouseRecordButton = CreateButton("Record");
+    private readonly Button _mouseRecordButton;
     private readonly Label _leftClickLabel = new() { AutoSize = true };
-    private readonly Button _leftClickRecordButton = CreateButton("Record");
+    private readonly Button _leftClickRecordButton;
     private readonly Label _rightClickLabel = new() { AutoSize = true };
-    private readonly Button _rightClickRecordButton = CreateButton("Record");
+    private readonly Button _rightClickRecordButton;
     private readonly Label _speedLabel = new() { AutoSize = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TrackBar _speedBar = new()
     {
@@ -39,10 +44,17 @@ internal sealed class SettingsForm : Form
         Width = 220,
         AutoSize = true
     };
-    private readonly Button _mouseTestButton = CreateButton("Test mouse", 104, primary: true);
+    private readonly Button _mouseTestButton;
     private readonly CheckBox _startWithWindows = new() { Text = "Start with Windows", AutoSize = true };
     private readonly Label _statusLabel = new() { AutoEllipsis = true, Dock = DockStyle.Fill };
+    private TextBox? _aliasEditor;
+    private Action<bool>? _endAliasEdit;
     private bool _suppressEvents;
+
+    private const int DefaultWindowWidth = 640;
+    private const int DefaultWindowHeight = 940;
+    private const int MinimumWindowWidth = 520;
+    private const int MinimumWindowHeight = 600;
 
     private const int WmClose = 0x0010;
     private const int WmSysCommand = 0x0112;
@@ -63,13 +75,45 @@ internal sealed class SettingsForm : Form
         _mouse = mouse;
         _settings = settings;
 
+        _mouseRecordButton = CreateIconButton(
+            "Record mouse shortcut",
+            DrawRecordIcon,
+            34,
+            activeDrawIcon: DrawStopIcon,
+            activeTooltip: "Stop recording",
+            restingIconColor: RecordRed,
+            activeIconColor: RecordRed);
+        _leftClickRecordButton = CreateIconButton(
+            "Record left click button",
+            DrawRecordIcon,
+            34,
+            activeDrawIcon: DrawStopIcon,
+            activeTooltip: "Stop recording",
+            restingIconColor: RecordRed,
+            activeIconColor: RecordRed);
+        _rightClickRecordButton = CreateIconButton(
+            "Record right click button",
+            DrawRecordIcon,
+            34,
+            activeDrawIcon: DrawStopIcon,
+            activeTooltip: "Stop recording",
+            restingIconColor: RecordRed,
+            activeIconColor: RecordRed);
+        _mouseTestButton = CreateIconButton(
+            "Test mouse",
+            DrawPointerIcon,
+            36,
+            primary: true,
+            activeDrawIcon: DrawStopIcon,
+            activeTooltip: "Stop mouse");
+
         Text = AppInfo.DisplayName;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        MinimizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(620, 760);
+        ApplyInitialWindowSize();
         BackColor = PageBack;
         Font = new Font("Segoe UI", 9F);
         DoubleBuffered = true;
@@ -222,12 +266,48 @@ internal sealed class SettingsForm : Form
             {
                 _joystick.CancelRecord();
             }
+
+            _toolTip.Dispose();
         };
         _formMoveTimer.Tick += (_, _) => UpdateFormMove();
+        ResizeEnd += (_, _) => SaveFormSize();
 
         LoadValues();
         RebuildDisplayRows();
         UpdateStatus();
+    }
+
+    private void ApplyInitialWindowSize()
+    {
+        var workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int maxWidth = Math.Max(MinimumWindowWidth, workingArea.Width);
+        int maxHeight = Math.Max(MinimumWindowHeight, workingArea.Height);
+        int width = _settings.SettingsWindowWidth > 0 ? _settings.SettingsWindowWidth : DefaultWindowWidth;
+        int height = _settings.SettingsWindowHeight > 0 ? _settings.SettingsWindowHeight : DefaultWindowHeight;
+
+        MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);
+        Size = new Size(
+            Math.Clamp(width, MinimumWindowWidth, maxWidth),
+            Math.Clamp(height, MinimumWindowHeight, maxHeight));
+    }
+
+    private void SaveFormSize()
+    {
+        Size size = WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size;
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            return;
+        }
+
+        if (_settings.SettingsWindowWidth == size.Width
+            && _settings.SettingsWindowHeight == size.Height)
+        {
+            return;
+        }
+
+        _settings.SettingsWindowWidth = size.Width;
+        _settings.SettingsWindowHeight = size.Height;
+        Save();
     }
 
     protected override void WndProc(ref Message m)
@@ -329,6 +409,7 @@ internal sealed class SettingsForm : Form
 
         _movingForm = false;
         _formMoveTimer.Stop();
+        SaveFormSize();
         // The X click is a gamepad LMB via SendInput. If poll drops for a frame,
         // LeftUp never goes out and the pointer looks dead. Release first.
         _mouse.ReleaseButtons();
@@ -436,7 +517,7 @@ internal sealed class SettingsForm : Form
 
     private Control BuildDisplayCard()
     {
-        var card = CreateCard("Displays", "Choose which screen is the monitor or TV, and optionally set its sound device.");
+        var card = CreateCard("Displays", "Choose which screen is the monitor or TV, optionally set its sound device, and click a display name to rename it.");
         int row = card.RowCount;
         _displayTable = new TableLayoutPanel
         {
@@ -563,14 +644,25 @@ internal sealed class SettingsForm : Form
             Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = 1,
             BackColor = Color.White,
             Margin = new Padding(0, 0, 0, 8),
             Padding = Padding.Empty
         };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.Controls.Add(new Label
+        {
+            Text = "Buttons:",
+            AutoSize = true,
+            ForeColor = TextPrimary,
+            BackColor = Color.White,
+            Anchor = AnchorStyles.Left,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(0, 0, 4, 0)
+        }, 0, 0);
         label.AutoSize = false;
         label.Dock = DockStyle.Fill;
         label.AutoEllipsis = true;
@@ -579,9 +671,39 @@ internal sealed class SettingsForm : Form
         label.Margin = new Padding(0, 0, 12, 0);
         button.Anchor = AnchorStyles.Right;
         button.Margin = Padding.Empty;
-        row.Controls.Add(label, 0, 0);
-        row.Controls.Add(button, 1, 0);
+        row.Controls.Add(label, 1, 0);
+        row.Controls.Add(button, 2, 0);
         return row;
+    }
+
+    private static FlowLayoutPanel CreateBindingLine(Label value, Color backColor)
+    {
+        var line = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            BackColor = backColor,
+            Margin = new Padding(0, 2, 0, 0),
+            Padding = Padding.Empty
+        };
+        line.Controls.Add(new Label
+        {
+            Text = "Buttons:",
+            AutoSize = true,
+            ForeColor = TextPrimary,
+            BackColor = backColor,
+            Margin = new Padding(0, 2, 4, 0)
+        });
+        value.AutoSize = true;
+        value.ForeColor = TextPrimary;
+        value.BackColor = backColor;
+        value.MaximumSize = new Size(480, 0);
+        value.Margin = Padding.Empty;
+        line.Controls.Add(value);
+        return line;
     }
 
     private static TableLayoutPanel BuildClickTile(string caption, Label value, Button record)
@@ -628,6 +750,7 @@ internal sealed class SettingsForm : Form
         value.AutoEllipsis = true;
         value.TextAlign = ContentAlignment.MiddleLeft;
         value.ForeColor = TextPrimary;
+        value.Font = BindingValueFont;
         value.Margin = new Padding(0, 0, 8, 0);
         record.Anchor = AnchorStyles.Right;
         record.Margin = Padding.Empty;
@@ -639,24 +762,182 @@ internal sealed class SettingsForm : Form
 
     private static Button CreateButton(string text, int width = 92, bool primary = false)
     {
-        var button = new Button
-        {
-            Text = text,
-            AutoSize = false,
-            Size = new Size(width, 30),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? Accent : Color.White,
-            ForeColor = primary ? Color.White : TextPrimary,
-            Font = new Font("Segoe UI", 9F),
-            Cursor = Cursors.Hand,
-            Margin = Padding.Empty,
-            UseVisualStyleBackColor = false
-        };
+        var button = new Button { Text = text };
+        ApplyButtonStyle(button, width, primary);
+        return button;
+    }
+
+    private static void ApplyButtonStyle(Button button, int width, bool primary)
+    {
+        button.AutoSize = false;
+        button.Size = new Size(width, 30);
+        button.FlatStyle = FlatStyle.Flat;
+        button.BackColor = primary ? Accent : Color.White;
+        button.ForeColor = primary ? Color.White : TextPrimary;
+        button.Font = new Font("Segoe UI", 9F);
+        button.Cursor = Cursors.Hand;
+        button.Margin = Padding.Empty;
+        button.UseVisualStyleBackColor = false;
         button.FlatAppearance.BorderSize = primary ? 0 : 1;
         button.FlatAppearance.BorderColor = CardBorder;
         button.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Color.FromArgb(241, 245, 249);
         button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(30, 64, 175) : Color.FromArgb(226, 232, 240);
+    }
+
+    private Button CreateIconButton(
+        string tooltip,
+        Action<Graphics, Rectangle, Color> drawIcon,
+        int width = 34,
+        bool primary = false,
+        Action<Graphics, Rectangle, Color>? activeDrawIcon = null,
+        string? activeTooltip = null,
+        Color? restingIconColor = null,
+        Color? activeIconColor = null)
+    {
+        var button = new IconButton
+        {
+            DrawIcon = drawIcon,
+            ActiveDrawIcon = activeDrawIcon,
+            RestingTooltip = tooltip,
+            ActiveTooltip = activeTooltip,
+            Primary = primary,
+            RestingIconColor = restingIconColor,
+            ActiveIconColor = activeIconColor
+        };
+        ApplyButtonStyle(button, width, primary);
+        button.AccessibleName = tooltip;
+        button.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            bool active = button.ActiveState && button.ActiveDrawIcon is not null;
+            Color? custom = active ? button.ActiveIconColor : button.RestingIconColor;
+            Color defaultColor = !button.Enabled
+                ? (button.Primary ? Color.FromArgb(210, 225, 255) : Color.FromArgb(186, 196, 208))
+                : (button.Primary ? Color.White : TextPrimary);
+            Color color = custom ?? defaultColor;
+            var draw = active ? button.ActiveDrawIcon! : button.DrawIcon;
+            draw(e.Graphics, button.ClientRectangle, color);
+        };
+        _toolTip.SetToolTip(button, tooltip);
         return button;
+    }
+
+    private void SetIconButtonState(Button button, bool active)
+    {
+        if (button is not IconButton iconButton)
+        {
+            return;
+        }
+
+        if (iconButton.ActiveState == active)
+        {
+            return;
+        }
+
+        iconButton.ActiveState = active;
+        string tooltip = active && iconButton.ActiveTooltip is not null
+            ? iconButton.ActiveTooltip
+            : iconButton.RestingTooltip;
+        iconButton.AccessibleName = tooltip;
+        _toolTip.SetToolTip(iconButton, tooltip);
+        iconButton.Invalidate();
+    }
+
+    private static void DrawRecordIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        using var brush = new SolidBrush(color);
+        float cx = bounds.X + (bounds.Width / 2f);
+        float cy = bounds.Y + (bounds.Height / 2f);
+        const float radius = 5f;
+        g.FillEllipse(brush, cx - radius, cy - radius, radius * 2, radius * 2);
+    }
+
+    private static void DrawStopIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        using var brush = new SolidBrush(color);
+        float cx = bounds.X + (bounds.Width / 2f);
+        float cy = bounds.Y + (bounds.Height / 2f);
+        const float half = 4.6f;
+        g.FillRectangle(brush, cx - half, cy - half, half * 2, half * 2);
+    }
+
+    private static void DrawPointerIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        using var brush = new SolidBrush(color);
+        float cx = bounds.X + (bounds.Width / 2f);
+        float cy = bounds.Y + (bounds.Height / 2f);
+        PointF[] cursor =
+        [
+            new PointF(cx - 4.2f, cy - 7f),
+            new PointF(cx - 4.2f, cy + 4.6f),
+            new PointF(cx - 1.4f, cy + 1.9f),
+            new PointF(cx + 0.9f, cy + 6.6f),
+            new PointF(cx + 3.1f, cy + 5.5f),
+            new PointF(cx + 0.8f, cy + 1.1f),
+            new PointF(cx + 4.8f, cy + 0.7f)
+        ];
+        g.FillPolygon(brush, cursor);
+    }
+
+    private static void DrawResetIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        using var pen = new Pen(color, 1.8f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+
+        float cx = bounds.X + (bounds.Width / 2f);
+        float cy = bounds.Y + (bounds.Height / 2f);
+        const float radius = 6.2f;
+        var circle = new RectangleF(cx - radius, cy - radius, radius * 2, radius * 2);
+        g.DrawArc(pen, circle, -45f, 285f);
+
+        float angle = 240f * MathF.PI / 180f;
+        float ex = cx + (radius * MathF.Cos(angle));
+        float ey = cy + (radius * MathF.Sin(angle));
+        float tx = -MathF.Sin(angle);
+        float ty = MathF.Cos(angle);
+        float nx = -ty;
+        float ny = tx;
+        const float arrow = 3.2f;
+        const float wing = 2.3f;
+        g.DrawLine(pen, ex, ey, ex - (tx * arrow) + (nx * wing), ey - (ty * arrow) + (ny * wing));
+        g.DrawLine(pen, ex, ey, ex - (tx * arrow) - (nx * wing), ey - (ty * arrow) - (ny * wing));
+    }
+
+    private static void DrawSwitchIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        using var pen = new Pen(color, 1.8f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+
+        float cx = bounds.X + (bounds.Width / 2f);
+        float cy = bounds.Y + (bounds.Height / 2f);
+        float left = cx - 7.5f;
+        float right = cx + 7.5f;
+        float top = cy - 3.5f;
+        float bottom = cy + 3.5f;
+
+        g.DrawLine(pen, left, top, right, top);
+        g.DrawLines(pen,
+        [
+            new PointF(right - 3f, top - 3f),
+            new PointF(right, top),
+            new PointF(right - 3f, top + 3f)
+        ]);
+
+        g.DrawLine(pen, right, bottom, left, bottom);
+        g.DrawLines(pen,
+        [
+            new PointF(left + 3f, bottom - 3f),
+            new PointF(left, bottom),
+            new PointF(left + 3f, bottom + 3f)
+        ]);
     }
 
     private void LoadValues()
@@ -675,6 +956,8 @@ internal sealed class SettingsForm : Form
 
     private void RebuildDisplayRows()
     {
+        _aliasEditor = null;
+        _endAliasEdit = null;
         _displayTable.SuspendLayout();
         _displayTable.Controls.Clear();
         _displayTable.RowStyles.Clear();
@@ -692,19 +975,68 @@ internal sealed class SettingsForm : Form
         foreach (var display in displays)
         {
             AddDisplayRow();
+            int rowIndex = row;
             var mapping = _settings.GetOrCreateOverride(display.DevicePath);
             mapping.DisplayName = display.MenuLabel;
+            string displayLabel = DisplayLabels.Resolve(display, _settings);
 
             var name = new Label
             {
-                Text = display.MenuLabel,
+                Text = displayLabel,
                 AutoSize = false,
                 AutoEllipsis = true,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = TextPrimary,
                 BackColor = Color.White,
-                Margin = new Padding(0, 0, 8, 0)
+                Cursor = Cursors.Hand,
+                Margin = Padding.Empty
+            };
+            _toolTip.SetToolTip(name, "Click to rename");
+            name.MouseEnter += (_, _) => name.ForeColor = Accent;
+            name.MouseLeave += (_, _) => name.ForeColor = TextPrimary;
+
+            var resetAlias = CreateIconButton("Reset to original name", DrawResetIcon, 28);
+            resetAlias.Size = new Size(28, 24);
+            resetAlias.Dock = DockStyle.Fill;
+            resetAlias.Margin = new Padding(4, 6, 0, 6);
+            resetAlias.Enabled = !string.IsNullOrWhiteSpace(mapping.Alias);
+
+            var nameCell = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Color.White,
+                Margin = new Padding(0, 0, 8, 0),
+                Padding = Padding.Empty
+            };
+            nameCell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            nameCell.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            nameCell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            nameCell.Controls.Add(name, 0, 0);
+            nameCell.Controls.Add(resetAlias, 1, 0);
+            _toolTip.SetToolTip(nameCell, "Reset to original name");
+
+            var renameDisplay = display;
+            var renameLabel = name;
+            var renameResetButton = resetAlias;
+            name.Click += (_, _) => BeginRenameDisplay(renameDisplay, renameLabel, renameResetButton);
+            resetAlias.Click += (_, _) =>
+            {
+                _endAliasEdit?.Invoke(false);
+                var resetMapping = _settings.GetOrCreateOverride(renameDisplay.DevicePath);
+                if (string.IsNullOrWhiteSpace(resetMapping.Alias))
+                {
+                    return;
+                }
+
+                resetMapping.Alias = null;
+                AppLog.Write($"Display alias reset for {renameDisplay.MenuLabel}");
+                renameLabel.Text = renameDisplay.MenuLabel;
+                renameResetButton.Enabled = false;
+                Save();
+                RebuildSwitchBlocks();
             };
 
             var role = new ComboBox
@@ -756,21 +1088,21 @@ internal sealed class SettingsForm : Form
             sound.SelectedIndex = selected;
             sound.SelectedIndexChanged += SoundChanged;
 
-            var switchButton = CreateButton("Switch", 78, primary: true);
+            var switchButton = CreateIconButton("Switch display", DrawSwitchIcon, 42, primary: true);
             switchButton.Tag = display.DevicePath;
             switchButton.Enabled = !_switcher.IsBusy;
-            switchButton.Dock = DockStyle.Fill;
+            switchButton.Anchor = AnchorStyles.None;
             switchButton.Margin = new Padding(0, 3, 0, 3);
             switchButton.Click += (_, _) =>
             {
-                AppLog.Write($"Settings Switch clicked {display.MenuLabel}");
+                AppLog.Write($"Settings Switch clicked {displayLabel}");
                 _switcher.SwitchTo((string)switchButton.Tag!);
             };
 
-            _displayTable.Controls.Add(name, 0, row);
-            _displayTable.Controls.Add(role, 1, row);
-            _displayTable.Controls.Add(sound, 2, row);
-            _displayTable.Controls.Add(switchButton, 3, row);
+            _displayTable.Controls.Add(nameCell, 0, rowIndex);
+            _displayTable.Controls.Add(role, 1, rowIndex);
+            _displayTable.Controls.Add(sound, 2, rowIndex);
+            _displayTable.Controls.Add(switchButton, 3, rowIndex);
             row++;
         }
 
@@ -804,6 +1136,115 @@ internal sealed class SettingsForm : Form
         _displayTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
     }
 
+    private void BeginRenameDisplay(DisplayInfo display, Label label, Button resetButton)
+    {
+        // Clicking another name while one is open commits the first edit.
+        _endAliasEdit?.Invoke(true);
+        var nameCell = label.Parent as TableLayoutPanel;
+        if (_displayTable.IsDisposed || label.IsDisposed || nameCell is null || label.Parent != nameCell)
+        {
+            return;
+        }
+
+        var mapping = _settings.GetOrCreateOverride(display.DevicePath);
+        string originalName = display.MenuLabel;
+        string initial = string.IsNullOrWhiteSpace(mapping.Alias) ? originalName : mapping.Alias!;
+
+        var editor = new TextBox
+        {
+            Text = initial,
+            Dock = DockStyle.Fill,
+            BorderStyle = BorderStyle.FixedSingle,
+            MaxLength = 64,
+            Margin = new Padding(0, 6, 8, 6)
+        };
+
+        bool finished = false;
+        void EndEdit(bool commit)
+        {
+            if (finished)
+            {
+                return;
+            }
+
+            finished = true;
+            if (ReferenceEquals(_aliasEditor, editor))
+            {
+                _aliasEditor = null;
+                _endAliasEdit = null;
+            }
+
+            bool changed = false;
+            if (commit)
+            {
+                string text = editor.Text.Trim();
+                string? alias = text.Length == 0
+                    || string.Equals(text, originalName, StringComparison.CurrentCultureIgnoreCase)
+                    ? null
+                    : text;
+                if (!string.Equals(mapping.Alias, alias, StringComparison.Ordinal))
+                {
+                    mapping.Alias = alias;
+                    changed = true;
+                    AppLog.Write($"Display alias set for {originalName}: {(alias ?? "(none)")}");
+                }
+            }
+
+            if (!editor.IsDisposed)
+            {
+                if (editor.Parent is TableLayoutPanel editorParent)
+                {
+                    editorParent.Controls.Remove(editor);
+                }
+
+                editor.Dispose();
+            }
+
+            if (!nameCell.IsDisposed && !label.IsDisposed)
+            {
+                label.ForeColor = TextPrimary;
+                label.Text = string.IsNullOrWhiteSpace(mapping.Alias) ? originalName : mapping.Alias!;
+                if (label.Parent != nameCell)
+                {
+                    nameCell.Controls.Add(label, 0, 0);
+                }
+
+                if (!resetButton.IsDisposed)
+                {
+                    resetButton.Enabled = !string.IsNullOrWhiteSpace(mapping.Alias);
+                }
+            }
+
+            if (changed)
+            {
+                Save();
+                RebuildSwitchBlocks();
+            }
+        }
+
+        editor.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                EndEdit(true);
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                EndEdit(false);
+            }
+        };
+        editor.Leave += (_, _) => EndEdit(true);
+
+        nameCell.Controls.Remove(label);
+        nameCell.Controls.Add(editor, 0, 0);
+        _aliasEditor = editor;
+        _endAliasEdit = EndEdit;
+        editor.SelectAll();
+        editor.Focus();
+    }
+
     private void RebuildSwitchBlocks()
     {
         if (_joystick.IsRecording && _joystick.RecordTarget == RecordTarget.DisplaySwitch)
@@ -827,7 +1268,7 @@ internal sealed class SettingsForm : Form
                 continue;
             }
 
-            entries.Add((display.DevicePath, display.MenuLabel, display.GdiDeviceName));
+            entries.Add((display.DevicePath, DisplayLabels.Resolve(display, _settings), display.GdiDeviceName));
         }
 
         foreach (var mapping in _settings.Displays)
@@ -889,7 +1330,14 @@ internal sealed class SettingsForm : Form
                 TextAlign = ContentAlignment.MiddleLeft,
                 Margin = new Padding(0, 0, 10, 0)
             };
-            var record = CreateButton("Record");
+            var record = CreateIconButton(
+                $"Record shortcut for {label}",
+                DrawRecordIcon,
+                34,
+                activeDrawIcon: DrawStopIcon,
+                activeTooltip: "Stop recording",
+                restingIconColor: RecordRed,
+                activeIconColor: RecordRed);
             record.Anchor = AnchorStyles.Right;
             record.Margin = Padding.Empty;
             block.Controls.Add(nameLabel, 0, 0);
@@ -926,17 +1374,11 @@ internal sealed class SettingsForm : Form
             block.Controls.Add(kindRow, 0, 1);
             block.SetColumnSpan(kindRow, 2);
 
-            var binding = new Label
-            {
-                Text = FormatBinding(mapping.TriggerKind, mapping.Buttons),
-                AutoSize = true,
-                ForeColor = TextPrimary,
-                BackColor = TileBack,
-                MaximumSize = new Size(500, 0),
-                Margin = new Padding(0, 2, 0, 0)
-            };
-            block.Controls.Add(binding, 0, 2);
-            block.SetColumnSpan(binding, 2);
+            var binding = new Label();
+            SetBindingValue(binding, mapping.TriggerKind, mapping.Buttons);
+            var bindingLine = CreateBindingLine(binding, TileBack);
+            block.Controls.Add(bindingLine, 0, 2);
+            block.SetColumnSpan(bindingLine, 2);
 
             conflicts.TryGetValue(path, out var conflict);
             var warning = new Label
@@ -1141,8 +1583,8 @@ internal sealed class SettingsForm : Form
                 : "Press the buttons in order…";
         }
 
-        recordButton.Text = "Stop";
-        bindingLabel.Text = prompt;
+        SetIconButtonState(recordButton, true);
+        SetBindingMessage(bindingLabel, prompt);
         _joystick.BeginRecord(kind, target, target == RecordTarget.DisplaySwitch ? displayPath : null);
     }
 
@@ -1176,7 +1618,7 @@ internal sealed class SettingsForm : Form
                 {
                     ResetRecordButtons();
                     RefreshBindingLabels();
-                    _mouseBindingLabel.Text = $"Shortcut already used by {mouseConflict}";
+                    SetBindingMessage(_mouseBindingLabel, $"Shortcut already used by {mouseConflict}");
                     return;
                 }
 
@@ -1213,7 +1655,7 @@ internal sealed class SettingsForm : Form
                     RefreshBindingLabels();
                     if (_shortcutControls.TryGetValue(e.DisplayPath, out var conflictControls))
                     {
-                        conflictControls.Binding.Text = $"Shortcut already used by {conflict}";
+                        SetBindingMessage(conflictControls.Binding, $"Shortcut already used by {conflict}");
                     }
                     return;
                 }
@@ -1258,7 +1700,7 @@ internal sealed class SettingsForm : Form
         foreach (var (path, controls) in _shortcutControls)
         {
             var mapping = _settings.GetOrCreateOverride(path);
-            controls.Binding.Text = FormatBinding(mapping.TriggerKind, mapping.Buttons);
+            SetBindingValue(controls.Binding, mapping.TriggerKind, mapping.Buttons);
             if (conflicts.TryGetValue(path, out var conflict))
             {
                 controls.Warning.Text = $"Shortcut conflicts with {conflict} — record a new one.";
@@ -1279,19 +1721,19 @@ internal sealed class SettingsForm : Form
         if (_shortcutControls.TryGetValue(path, out var controls))
         {
             var mapping = _settings.GetOrCreateOverride(path);
-            controls.Binding.Text = FormatBinding(mapping.TriggerKind, mapping.Buttons);
+            SetBindingValue(controls.Binding, mapping.TriggerKind, mapping.Buttons);
         }
     }
 
     private void UpdateMouseBindingLabel()
     {
-        _mouseBindingLabel.Text = FormatBinding(_settings.MouseTriggerKind, _settings.MouseButtons);
+        SetBindingValue(_mouseBindingLabel, _settings.MouseTriggerKind, _settings.MouseButtons);
     }
 
     private void UpdateClickLabels()
     {
-        _leftClickLabel.Text = FormatButton(_settings.MouseLeftButton);
-        _rightClickLabel.Text = FormatButton(_settings.MouseRightButton);
+        SetButtonValue(_leftClickLabel, _settings.MouseLeftButton);
+        SetButtonValue(_rightClickLabel, _settings.MouseRightButton);
     }
 
     private void UpdateSpeedLabel()
@@ -1301,7 +1743,7 @@ internal sealed class SettingsForm : Form
 
     private void UpdateMouseTestButton()
     {
-        _mouseTestButton.Text = _mouse.Enabled ? "Stop mouse" : "Test mouse";
+        SetIconButtonState(_mouseTestButton, _mouse.Enabled);
     }
 
     private void OnMouseEnabledChanged(bool _)
@@ -1343,12 +1785,12 @@ internal sealed class SettingsForm : Form
     {
         foreach (var controls in _shortcutControls.Values)
         {
-            controls.Record.Text = "Record";
+            SetIconButtonState(controls.Record, false);
         }
 
-        _mouseRecordButton.Text = "Record";
-        _leftClickRecordButton.Text = "Record";
-        _rightClickRecordButton.Text = "Record";
+        SetIconButtonState(_mouseRecordButton, false);
+        SetIconButtonState(_leftClickRecordButton, false);
+        SetIconButtonState(_rightClickRecordButton, false);
     }
 
     private void UpdateStatus()
@@ -1380,21 +1822,43 @@ internal sealed class SettingsForm : Form
 
     private static string FormatButton(int index)
     {
-        return index < 0 ? "(not set)" : $"Button {index + 1}";
+        return index < 0 ? "(not set)" : GamepadButtons.GetDisplayName(index);
+    }
+
+    private static string FormatBindingValue(TriggerKind kind, IReadOnlyList<int> buttons)
+    {
+        if (buttons.Count == 0)
+        {
+            return "(not set)";
+        }
+
+        IEnumerable<string> names = buttons.Select(GamepadButtons.GetDisplayName);
+        return kind == TriggerKind.Chord
+            ? string.Join(" + ", names)
+            : string.Join(" → ", names);
     }
 
     public static string FormatBinding(TriggerKind kind, IReadOnlyList<int> buttons)
     {
-        if (buttons.Count == 0)
-        {
-            return "Buttons: (not set)";
-        }
+        return "Buttons: " + FormatBindingValue(kind, buttons);
+    }
 
-        IEnumerable<string> names = buttons.Select(i => $"Button {i + 1}");
-        string joined = kind == TriggerKind.Chord
-            ? string.Join(" + ", names)
-            : string.Join(" → ", names);
-        return "Buttons: " + joined;
+    private static void SetBindingValue(Label label, TriggerKind kind, IReadOnlyList<int> buttons)
+    {
+        label.Font = buttons.Count > 0 ? BindingValueFont : BindingTextFont;
+        label.Text = FormatBindingValue(kind, buttons);
+    }
+
+    private static void SetButtonValue(Label label, int index)
+    {
+        label.Font = index < 0 ? BindingTextFont : BindingValueFont;
+        label.Text = FormatButton(index);
+    }
+
+    private static void SetBindingMessage(Label label, string text)
+    {
+        label.Font = BindingTextFont;
+        label.Text = text;
     }
 
     private sealed record AudioChoice(string Name, string? Id)
@@ -1464,6 +1928,33 @@ internal sealed class SettingsForm : Form
             path.CloseFigure();
             return path;
         }
+    }
+
+    private sealed class IconButton : Button
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Action<Graphics, Rectangle, Color> DrawIcon { get; init; } = null!;
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Action<Graphics, Rectangle, Color>? ActiveDrawIcon { get; init; }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public required string RestingTooltip { get; init; }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string? ActiveTooltip { get; init; }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool Primary { get; init; }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color? RestingIconColor { get; init; }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color? ActiveIconColor { get; init; }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool ActiveState { get; set; }
     }
 
     private sealed class TvShortcutControls

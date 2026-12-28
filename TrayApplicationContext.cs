@@ -17,6 +17,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _deviceDebounce;
     private AppSettings _settings;
     private SettingsForm? _settingsForm;
+    private volatile bool _exiting;
 
     public TrayApplicationContext()
     {
@@ -82,7 +83,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _switcher.ToggleFromJoystick(targetPath);
         };
         _joystick.MouseToggleRequested += ToggleMouseMode;
-        _mouse.EnabledChanged += _ => UpdateTooltip();
+        _mouse.EnabledChanged += OnMouseEnabledChanged;
         _switcher.BusyChanged += UpdateTooltip;
         _switcher.StatusChanged += status =>
         {
@@ -116,7 +117,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 bool isCurrent = current is not null
                     && string.Equals(current.DevicePath, display.DevicePath, StringComparison.OrdinalIgnoreCase);
-                var item = new ToolStripMenuItem(display.MenuLabel)
+                var item = new ToolStripMenuItem(DisplayLabels.Resolve(display, _settings))
                 {
                     Enabled = !busy && !isCurrent,
                     Checked = isCurrent
@@ -200,6 +201,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.ShowBalloonTip(4000);
     }
 
+    private void OnMouseEnabledChanged(bool enabled)
+    {
+        UpdateTooltip();
+        if (!_exiting)
+        {
+            FeedbackSound.PlayMouseMode(enabled);
+        }
+    }
+
     private void UpdateTooltip()
     {
         string text = _switcher.IsBusy
@@ -212,6 +222,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        _exiting = true;
         _notifyIcon.Visible = false;
         base.ExitThreadCore();
     }
@@ -220,6 +231,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (disposing)
         {
+            _exiting = true;
             _deviceDebounce.Dispose();
             _mouse.Enabled = false;
             _joystick.Dispose();

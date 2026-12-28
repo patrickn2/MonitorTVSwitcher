@@ -235,13 +235,15 @@ internal sealed class JoystickWatcher : IDisposable
                     try
                     {
                         var device = _directInput.CreateDevice(instance.InstanceGuid);
+                        var axes = GamepadButtons.DetectAxes(device);
                         device.SetCooperativeLevel(_hwnd, CooperativeLevel.NonExclusive | CooperativeLevel.Background);
                         device.SetDataFormat<RawJoystickState>();
                         device.Acquire();
                         _devices.Add(new TrackedDevice(
                             instance.InstanceGuid,
                             string.IsNullOrWhiteSpace(instance.InstanceName) ? instance.ProductName : instance.InstanceName,
-                            device));
+                            device,
+                            axes));
                         changed = true;
                     }
                     catch
@@ -299,9 +301,10 @@ internal sealed class JoystickWatcher : IDisposable
                         AppLog.Write($"DirectInput device responsive again: {tracked.Name}");
                     }
 
+                    _previousButtons.TryGetValue(tracked.Guid, out var previous);
                     snapshots.Add(new DeviceSnapshot(
                         tracked.Guid,
-                        (bool[])state.Buttons.Clone(),
+                        GamepadButtons.FromState(state, tracked.Axes, previous),
                         state.X,
                         state.Y));
                 }
@@ -871,11 +874,12 @@ internal sealed class JoystickWatcher : IDisposable
         public DateTime LastSequenceAt = DateTime.MinValue;
     }
 
-    private sealed class TrackedDevice(Guid guid, string name, IDirectInputDevice8 device) : IDisposable
+    private sealed class TrackedDevice(Guid guid, string name, IDirectInputDevice8 device, GamepadButtons.Axes axes) : IDisposable
     {
         public Guid Guid { get; } = guid;
         public string Name { get; } = string.IsNullOrWhiteSpace(name) ? "Joystick" : name;
         public IDirectInputDevice8 Device { get; } = device;
+        public GamepadButtons.Axes Axes { get; } = axes;
         public bool Healthy { get; set; } = true;
         public DateTime NextAcquireAt { get; set; } = DateTime.MinValue;
 
