@@ -18,7 +18,7 @@
 - Existing v1.1 `settings.json` (`AppSettings.TriggerKind` + `AppSettings.Buttons`) must migrate without losing the binding.
 - Settings JSON uses camelCase + string enums; new fields must deserialize with defaults on old files.
 - Return monitor must resolve as `DisplayRole.Monitor` (prefer `IsPrimary`); never fall back to a TV.
-- Duplicate conflict equivalence: two sequences conflict only when ordered lists match; if either binding is a chord, compare button sets. Mouse conflict label is `"Mouse control"`.
+- Duplicate conflict equivalence: two sequences conflict only when ordered lists match; two chords conflict when they use the same button set; a chord and a sequence only conflict when both are a single button on the same button. Mouse conflict label is `"Mouse control"`.
 - No new NuGet packages.
 
 ## Review Focus
@@ -27,7 +27,7 @@
 - **No Monitor resolved (primary is a TV):** pressing the current TV's shortcut must stay and report no monitor, never select a TV as the return target (Task 2 planner test).
 - **Duplicate saved shortcuts after manual edit/migration:** both conflicting TV shortcuts must be suppressed and flagged, never fire (Task 1 `GetSwitchShortcuts` tests + Task 4 skip logic).
 - **Upgrade with no TV connected:** legacy shortcut must survive in legacy fields until a TV appears, then migrate exactly once (Task 3 tests + Task 5 calls).
-- **Cross-kind collision:** one-button Chord vs Sequence, or chord vs sequence with same button set, must be treated as conflicting (Task 1 tests).
+- **Cross-kind collision:** only a one-button Chord vs Sequence on the same button conflicts; multi-button chords and sequences can share buttons (Task 1 tests).
 
 ---
 
@@ -57,7 +57,7 @@
     // Sequence [4,5] vs [5,4] => false
 [Fact] public void AreEquivalent_one_button_chord_and_sequence_conflict()
     // Chord [4] vs Sequence [4] => true
-[Fact] public void AreEquivalent_chord_and_sequence_with_same_set_conflict()
+[Fact] public void AreEquivalent_multi_button_chord_and_sequence_do_not_conflict()
     // Chord [4,5] vs Sequence [4,5] and [5,4] => true
 [Fact] public void AreEquivalent_returns_false_for_empty_bindings()
 [Fact] public void FindConflict_finds_other_tv_shortcut_by_label()

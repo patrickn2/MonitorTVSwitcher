@@ -27,7 +27,14 @@ internal static class ShortcutRules
             return a.SequenceEqual(b);
         }
 
-        return a.Distinct().ToHashSet().SetEquals(b.Distinct());
+        if (kindA == TriggerKind.Chord && kindB == TriggerKind.Chord)
+        {
+            return a.Distinct().ToHashSet().SetEquals(b.Distinct());
+        }
+
+        // A combination and a sequence are different gestures. Only a single
+        // button is the same input for both trigger kinds.
+        return a.Count == 1 && b.Count == 1 && a[0] == b[0];
     }
 
     public static string? FindConflict(

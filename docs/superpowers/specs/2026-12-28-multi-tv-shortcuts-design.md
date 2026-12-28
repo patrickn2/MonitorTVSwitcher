@@ -125,9 +125,10 @@ still fall back to the monitor.
 - Conflict rules (`ShortcutRules` helper): a captured binding is rejected with
   a message naming the conflict if it is equivalent to any other saved TV
   shortcut (including offline TVs) or the mouse toggle shortcut. Two sequences
-  conflict only when their ordered lists match; if either binding is a chord,
-  they conflict when they use the same button set (chord order is ignored, and
-  one-button Chord/Sequence conflict).
+  conflict only when their ordered lists match; two chords conflict when they
+  use the same button set (chord order is ignored); a chord and a sequence only
+  conflict when both are a single button on the same button (a combination and
+  a multi-button sequence are different gestures and can share buttons).
 - Conflicts from manual edits, legacy data, or migration are also enforced
   outside the Record button: at runtime, TV shortcuts that conflict with
   another TV shortcut are suppressed (never fired) and their Settings block
@@ -205,7 +206,7 @@ displays)`):
   - on TV A, trigger A, no monitor available → stay/error
 - Unit tests for `ShortcutRules`: chord order-insensitive equivalence,
   sequence order-sensitive equivalence, one-button Chord/Sequence conflict,
-  cross-kind chord/sequence set conflict, conflict against mouse shortcut,
+  multi-button chord/sequence non-conflict, conflict against mouse shortcut,
   and runtime suppression of conflicting TV shortcuts.
 - Existing AudioService tests must keep passing.
 - Manual: build Release, run tests, launch app, open Settings, record/verify

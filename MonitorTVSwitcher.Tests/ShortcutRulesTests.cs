@@ -23,13 +23,15 @@ public class ShortcutRulesTests
     public void AreEquivalent_one_button_chord_and_sequence_conflict()
     {
         Assert.True(ShortcutRules.AreEquivalent(TriggerKind.Chord, [4], TriggerKind.Sequence, [4]));
+        Assert.True(ShortcutRules.AreEquivalent(TriggerKind.Sequence, [4], TriggerKind.Chord, [4]));
     }
 
     [Fact]
-    public void AreEquivalent_chord_and_sequence_with_same_set_conflict()
+    public void AreEquivalent_multi_button_chord_and_sequence_do_not_conflict()
     {
-        Assert.True(ShortcutRules.AreEquivalent(TriggerKind.Chord, [4, 5], TriggerKind.Sequence, [4, 5]));
-        Assert.True(ShortcutRules.AreEquivalent(TriggerKind.Chord, [4, 5], TriggerKind.Sequence, [5, 4]));
+        Assert.False(ShortcutRules.AreEquivalent(TriggerKind.Chord, [4, 5], TriggerKind.Sequence, [4, 5]));
+        Assert.False(ShortcutRules.AreEquivalent(TriggerKind.Chord, [4, 5], TriggerKind.Sequence, [5, 4]));
+        Assert.False(ShortcutRules.AreEquivalent(TriggerKind.Chord, [6, 4, 5], TriggerKind.Sequence, [6, 4, 4, 5, 4, 4]));
     }
 
     [Fact]
@@ -99,6 +101,31 @@ public class ShortcutRulesTests
             excludeDisplayPath: @"\\?\DISPLAY#A");
 
         Assert.Equal("Mouse control", conflict);
+    }
+
+    [Fact]
+    public void FindConflict_allows_mouse_chord_matching_tv_sequence_button_set()
+    {
+        var settings = new AppSettings
+        {
+            Displays =
+            [
+                new DisplayOverride
+                {
+                    DevicePath = @"\\?\DISPLAY#A",
+                    DisplayName = "Living Room TV",
+                    TriggerKind = TriggerKind.Sequence,
+                    Buttons = [6, 4, 4, 5, 4, 4]
+                }
+            ]
+        };
+
+        Assert.Null(ShortcutRules.FindConflict(
+            settings,
+            TriggerKind.Chord,
+            [4, 5, 6],
+            excludeDisplayPath: null,
+            excludeMouse: true));
     }
 
     [Fact]
@@ -216,5 +243,29 @@ public class ShortcutRulesTests
         var shortcut = Assert.Single(ShortcutRules.GetSwitchShortcuts(settings));
 
         Assert.Equal("Mouse control", shortcut.ConflictWith);
+    }
+
+    [Fact]
+    public void GetSwitchShortcuts_does_not_flag_tv_sequence_against_mouse_chord_with_same_set()
+    {
+        var settings = new AppSettings
+        {
+            MouseTriggerKind = TriggerKind.Chord,
+            MouseButtons = [4, 5, 6],
+            Displays =
+            [
+                new DisplayOverride
+                {
+                    DevicePath = @"\\?\DISPLAY#A",
+                    DisplayName = "Living Room TV",
+                    TriggerKind = TriggerKind.Sequence,
+                    Buttons = [6, 4, 4, 5, 4, 4]
+                }
+            ]
+        };
+
+        var shortcut = Assert.Single(ShortcutRules.GetSwitchShortcuts(settings));
+
+        Assert.Null(shortcut.ConflictWith);
     }
 }
