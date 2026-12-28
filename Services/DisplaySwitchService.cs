@@ -20,6 +20,7 @@ internal sealed class DisplaySwitchService
     public bool IsBusy => Volatile.Read(ref _busy) != 0;
     public string LastStatus { get; private set; } = "Ready.";
 
+    // Temporary bridge until JoystickWatcher supplies the target path (Task 4).
     public void ToggleFromJoystick()
     {
         var displays = DisplayService.Enumerate();
@@ -32,8 +33,24 @@ internal sealed class DisplaySwitchService
             return;
         }
 
-        AppLog.Write($"Joystick display toggle → {target.MenuLabel}");
-        SwitchTo(target.DevicePath);
+        ToggleFromJoystick(target.DevicePath);
+    }
+
+    public void ToggleFromJoystick(string targetDevicePath)
+    {
+        var displays = DisplayService.Enumerate();
+        var current = DisplayService.GetCurrent(displays);
+        var settings = SettingsStore.Load();
+        var decision = DisplaySwitchPlanner.Resolve(displays, current, settings, targetDevicePath);
+        if (decision.Kind == SwitchDecisionKind.Switch && decision.Target is not null)
+        {
+            AppLog.Write($"Joystick display toggle → {decision.Target.MenuLabel}");
+            SwitchTo(decision.Target.DevicePath);
+            return;
+        }
+
+        AppLog.Write($"Joystick display toggle ignored: {decision.Status}");
+        SetStatus(decision.Status);
     }
 
     public void SwitchTo(string devicePath)
