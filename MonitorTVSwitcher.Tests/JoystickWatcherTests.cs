@@ -42,4 +42,53 @@ public class JoystickWatcherTests
         Assert.False(JoystickWatcher.IsChordPressed([], Buttons()));
         Assert.False(JoystickWatcher.IsChordPressed([], Buttons(4)));
     }
+
+    [Fact]
+    public void UpdateChord_without_superset_triggers_immediately_and_rearms_after_release()
+    {
+        var state = new JoystickWatcher.ChordWatchState();
+
+        Assert.True(JoystickWatcher.UpdateChord([4, 5], Buttons(4, 5), hasStrictSuperset: false, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5], Buttons(4, 5), hasStrictSuperset: false, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5], Buttons(), hasStrictSuperset: false, state));
+        Assert.True(JoystickWatcher.UpdateChord([4, 5], Buttons(4, 5), hasStrictSuperset: false, state));
+    }
+
+    [Fact]
+    public void UpdateChord_subset_waits_for_release_when_superset_exists()
+    {
+        var state = new JoystickWatcher.ChordWatchState();
+
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, state));
+        Assert.True(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5), hasStrictSuperset: true, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(), hasStrictSuperset: true, state));
+    }
+
+    [Fact]
+    public void UpdateChord_subset_does_not_fire_when_superset_chord_is_pressed_and_released()
+    {
+        var mouse = new JoystickWatcher.ChordWatchState();
+        var tv = new JoystickWatcher.ChordWatchState();
+
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, mouse));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6, 7), hasStrictSuperset: true, mouse));
+        Assert.True(JoystickWatcher.UpdateChord([4, 5, 6, 7], Buttons(4, 5, 6, 7), hasStrictSuperset: false, tv));
+
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, mouse));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(), hasStrictSuperset: true, mouse));
+    }
+
+    [Fact]
+    public void UpdateChord_subset_stays_blocked_then_rearms_after_all_buttons_release()
+    {
+        var state = new JoystickWatcher.ChordWatchState();
+
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6, 7), hasStrictSuperset: true, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5), hasStrictSuperset: true, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(), hasStrictSuperset: true, state));
+        Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, state));
+        Assert.True(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5), hasStrictSuperset: true, state));
+    }
 }

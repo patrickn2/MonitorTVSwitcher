@@ -37,6 +37,46 @@ internal static class ShortcutRules
         return a.Count == 1 && b.Count == 1 && a[0] == b[0];
     }
 
+    public static bool HasStrictSupersetChord(
+        AppSettings settings,
+        TriggerKind kind,
+        IReadOnlyList<int> buttons)
+    {
+        if (kind != TriggerKind.Chord || buttons.Count == 0)
+        {
+            return false;
+        }
+
+        var set = buttons.ToHashSet();
+        if (settings.MouseTriggerKind == TriggerKind.Chord
+            && IsStrictSuperset(set, settings.MouseButtons))
+        {
+            return true;
+        }
+
+        foreach (var display in settings.Displays)
+        {
+            if (display.TriggerKind == TriggerKind.Chord
+                && IsStrictSuperset(set, display.Buttons))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsStrictSuperset(HashSet<int> set, IReadOnlyList<int> other)
+    {
+        if (other.Count == 0)
+        {
+            return false;
+        }
+
+        var otherSet = other.ToHashSet();
+        return otherSet.Count > set.Count && otherSet.IsSupersetOf(set);
+    }
+
     public static string? FindConflict(
         AppSettings settings,
         TriggerKind kind,

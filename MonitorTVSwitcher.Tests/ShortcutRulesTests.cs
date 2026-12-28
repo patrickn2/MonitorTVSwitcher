@@ -246,6 +246,60 @@ public class ShortcutRulesTests
     }
 
     [Fact]
+    public void HasStrictSupersetChord_detects_longer_chord_from_mouse_or_tv()
+    {
+        var settings = new AppSettings
+        {
+            MouseTriggerKind = TriggerKind.Chord,
+            MouseButtons = [4, 5, 6],
+            Displays =
+            [
+                new DisplayOverride
+                {
+                    DevicePath = @"\\?\DISPLAY#A",
+                    DisplayName = "Living Room TV",
+                    TriggerKind = TriggerKind.Chord,
+                    Buttons = [4, 5, 6, 7]
+                }
+            ]
+        };
+
+        Assert.True(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Chord, [4, 5, 6]));
+        Assert.False(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Chord, [4, 5, 6, 7]));
+    }
+
+    [Fact]
+    public void HasStrictSupersetChord_ignores_non_chords_and_equal_chords()
+    {
+        var settings = new AppSettings
+        {
+            MouseTriggerKind = TriggerKind.Chord,
+            MouseButtons = [4, 5, 6],
+            Displays =
+            [
+                new DisplayOverride
+                {
+                    DevicePath = @"\\?\DISPLAY#A",
+                    DisplayName = "Living Room TV",
+                    TriggerKind = TriggerKind.Sequence,
+                    Buttons = [4, 5, 6, 7]
+                },
+                new DisplayOverride
+                {
+                    DevicePath = @"\\?\DISPLAY#B",
+                    DisplayName = "Bedroom TV",
+                    TriggerKind = TriggerKind.Chord,
+                    Buttons = [4, 5]
+                }
+            ]
+        };
+
+        Assert.False(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Sequence, [4, 5, 6, 7]));
+        Assert.False(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Chord, [6, 5, 4]));
+        Assert.True(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Chord, [4, 5]));
+    }
+
+    [Fact]
     public void GetSwitchShortcuts_does_not_flag_tv_sequence_against_mouse_chord_with_same_set()
     {
         var settings = new AppSettings

@@ -119,6 +119,11 @@ still fall back to the monitor.
   longer configured).
 - Evaluate each active TV shortcut independently per poll. At most one switch
   fires per poll.
+- Chord matching requires the exact button set (no extra buttons held). A chord
+  that is a strict subset of another configured chord waits until release, so
+  pressing the longer combination cannot trigger the shorter one while the
+  extra button is still being pressed. Any extra button pressed during the
+  gesture blocks the shorter chord until all of its buttons are released.
 - Recording: `BeginRecord(kind, target, displayPath)` remembers the display
   being recorded. `BindingCaptured` carries buttons, target type, and display
   path so `SettingsForm` applies the captured buttons to the right TV.
