@@ -92,17 +92,25 @@ public class JoystickWatcherTests
         Assert.True(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5), hasStrictSuperset: true, state));
     }
 
+    private static IReadOnlyList<(Guid Device, bool[] Pressed, bool[]? Previous)> One(
+        bool[] pressed,
+        bool[]? previous = null,
+        Guid? device = null)
+    {
+        return [(device ?? Guid.Empty, pressed, previous)];
+    }
+
     [Fact]
     public void AltTab_close_waits_for_new_press_then_release()
     {
         var state = new JoystickWatcher.AltTabCloseWatchState();
         bool[] held = Buttons(2, 3);
 
-        Assert.False(JoystickWatcher.UpdateAltTabClose(held, Buttons(), state));
-        Assert.False(JoystickWatcher.UpdateAltTabClose(held, held, state));
-        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(), held, state));
-        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(5), Buttons(), state));
-        Assert.True(JoystickWatcher.UpdateAltTabClose(Buttons(), Buttons(5), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(held, Buttons()), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(held, held), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(Buttons(), held), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(Buttons(5), Buttons()), state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(One(Buttons(), Buttons(5)), state));
     }
 
     [Fact]
@@ -111,9 +119,9 @@ public class JoystickWatcherTests
         var state = new JoystickWatcher.AltTabCloseWatchState();
         bool[] held = Buttons(0, 1);
 
-        Assert.False(JoystickWatcher.UpdateAltTabClose(held, Buttons(), state));
-        Assert.False(JoystickWatcher.UpdateAltTabClose(held, held, state));
-        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(), held, state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(held, Buttons()), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(held, held), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(Buttons(), held), state));
     }
 
     [Theory]
@@ -124,8 +132,46 @@ public class JoystickWatcherTests
     {
         var state = new JoystickWatcher.AltTabCloseWatchState();
 
-        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(), Buttons(), state));
-        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(index), Buttons(), state));
-        Assert.True(JoystickWatcher.UpdateAltTabClose(Buttons(), Buttons(index), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(Buttons(), Buttons()), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(Buttons(index), Buttons()), state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(One(Buttons(), Buttons(index)), state));
+    }
+
+    [Fact]
+    public void AltTab_close_tracks_pending_device_across_multiple_controllers()
+    {
+        Guid a = Guid.NewGuid();
+        Guid b = Guid.NewGuid();
+        bool[] opener = Buttons(2, 3);
+        bool[] idle = Buttons();
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(
+            [(a, opener, idle), (b, idle, idle)], state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(
+            [(a, opener, opener), (b, idle, idle)], state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(
+            [(a, idle, opener), (b, idle, idle)], state));
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(
+            [(a, Buttons(5), idle), (b, idle, idle)], state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(
+            [(a, Buttons(5), Buttons(5)), (b, idle, idle)], state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(
+            [(a, idle, Buttons(5)), (b, idle, idle)], state));
+    }
+
+    [Fact]
+    public void AltTab_close_requests_close_if_pending_device_disappears()
+    {
+        Guid a = Guid.NewGuid();
+        Guid b = Guid.NewGuid();
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(One(Buttons(), Buttons(), a), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(
+            [(a, Buttons(5), Buttons()), (b, Buttons(), Buttons())], state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(
+            [(b, Buttons(), Buttons())], state));
     }
 }

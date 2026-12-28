@@ -352,6 +352,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (snapshots.Count == 0)
         {
+            CancelAltTabIfActive();
             Mouse?.ReleaseButtons();
             return;
         }
@@ -378,14 +379,14 @@ internal sealed class JoystickWatcher : IDisposable
         bool altTabClose = false;
         if (IsAltTabActive)
         {
+            var altTabSnapshots = new List<(Guid Device, bool[] Pressed, bool[]? Previous)>(snapshots.Count);
             foreach (var snapshot in snapshots)
             {
                 _previousButtons.TryGetValue(snapshot.Guid, out var previousButtons);
-                if (UpdateAltTabClose(snapshot.Buttons, previousButtons, _altTabCloseState))
-                {
-                    altTabClose = true;
-                }
+                altTabSnapshots.Add((snapshot.Guid, snapshot.Buttons, previousButtons));
             }
+
+            altTabClose = UpdateAltTabClose(altTabSnapshots, _altTabCloseState);
         }
 
         var toggleSnapshots = mouseEnabled
@@ -417,16 +418,16 @@ internal sealed class JoystickWatcher : IDisposable
             ApplyMouse(snapshots);
         }
 
+        if (altTabClose)
+        {
+            AltTabCloseRequested?.Invoke();
+        }
+
         if (mouseToggled)
         {
             ResetSequence();
             StorePrevious(snapshots);
             return;
-        }
-
-        if (altTabClose)
-        {
-            AltTabCloseRequested?.Invoke();
         }
 
         if (!IsAltTabActive && settings.AltTabButtons.Count > 0)
@@ -445,6 +446,7 @@ internal sealed class JoystickWatcher : IDisposable
                 ref _altTabLastSequenceAt);
             if (altTabTriggered)
             {
+                SuppressAllChordGestures();
                 AltTabTriggered?.Invoke();
                 StorePrevious(snapshots);
                 return;
@@ -823,14 +825,24 @@ internal sealed class JoystickWatcher : IDisposable
         }
     }
 
-    internal static bool UpdateAltTabClose(bool[] pressed, bool[]? previous, AltTabCloseWatchState state)
+    internal static bool UpdateAltTabClose(
+        IReadOnlyList<(Guid Device, bool[] Pressed, bool[]? Previous)> snapshots,
+        AltTabCloseWatchState state)
     {
         bool anyDown = false;
-        for (int i = 0; i < pressed.Length; i++)
+        foreach (var snapshot in snapshots)
         {
-            if (pressed[i])
+            for (int i = 0; i < snapshot.Pressed.Length; i++)
             {
-                anyDown = true;
+                if (snapshot.Pressed[i])
+                {
+                    anyDown = true;
+                    break;
+                }
+            }
+
+            if (anyDown)
+            {
                 break;
             }
         }
@@ -848,37 +860,68 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (state.ClosePending)
         {
-            if (state.PendingButton >= 0
-                && state.PendingButton < pressed.Length
-                && !pressed[state.PendingButton])
+            bool devicePresent = false;
+            foreach (var snapshot in snapshots)
             {
-                state.ClosePending = false;
-                state.PendingButton = -1;
-                state.Armed = true;
+                if (snapshot.Device != state.PendingDevice)
+                {
+                    continue;
+                }
+
+                devicePresent = true;
+                if (state.PendingButton >= 0
+                    && state.PendingButton < snapshot.Pressed.Length
+                    && !snapshot.Pressed[state.PendingButton])
+                {
+                    ResetAltTabClose(state);
+                    return true;
+                }
+            }
+
+            if (!devicePresent)
+            {
+                ResetAltTabClose(state);
                 return true;
             }
 
             return false;
         }
 
-        if (!state.Armed || previous is null)
+        if (!state.Armed)
         {
             return false;
         }
 
-        int count = Math.Min(pressed.Length, previous.Length);
-        for (int i = 0; i < count; i++)
+        foreach (var snapshot in snapshots)
         {
-            if (pressed[i] && !previous[i])
+            if (snapshot.Previous is null)
             {
-                state.Armed = false;
-                state.ClosePending = true;
-                state.PendingButton = i;
-                return false;
+                continue;
+            }
+
+            int count = Math.Min(snapshot.Pressed.Length, snapshot.Previous.Length);
+            for (int i = 0; i < count; i++)
+            {
+                if (snapshot.Pressed[i] && !snapshot.Previous[i])
+                {
+                    state.Armed = false;
+                    state.ClosePending = true;
+                    state.PendingButton = i;
+                    state.PendingDevice = snapshot.Device;
+                    return false;
+                }
             }
         }
 
         return false;
+    }
+
+    private static void ResetAltTabClose(AltTabCloseWatchState state)
+    {
+        state.ClosePending = false;
+        state.PendingButton = -1;
+        state.PendingDevice = Guid.Empty;
+        state.Armed = true;
     }
 
     private bool UpdateSequence(
@@ -1012,6 +1055,7 @@ internal sealed class JoystickWatcher : IDisposable
         public bool WaitingForInitialRelease = true;
         public bool Armed;
         public bool ClosePending;
+        public Guid PendingDevice = Guid.Empty;
         public int PendingButton = -1;
     }
 
