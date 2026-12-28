@@ -553,12 +553,47 @@ internal sealed class JoystickWatcher : IDisposable
         return UpdateSequence(buttons, snapshots, ref sequenceIndex, ref lastSequenceAt);
     }
 
+    internal static bool IsChordPressed(IReadOnlyList<int> buttons, bool[] pressed)
+    {
+        var expected = new HashSet<int>();
+        foreach (int button in buttons)
+        {
+            if (button >= 0 && button < pressed.Length)
+            {
+                expected.Add(button);
+            }
+        }
+
+        if (expected.Count == 0)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < pressed.Length; i++)
+        {
+            if (pressed[i] && !expected.Contains(i))
+            {
+                return false;
+            }
+        }
+
+        foreach (int button in expected)
+        {
+            if (!pressed[button])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool UpdateChord(
         IReadOnlyList<int> buttons,
         List<DeviceSnapshot> snapshots,
         ref bool armed)
     {
-        bool down = snapshots.Any(s => buttons.All(b => b >= 0 && b < s.Buttons.Length && s.Buttons[b]));
+        bool down = snapshots.Any(s => IsChordPressed(buttons, s.Buttons));
         if (down)
         {
             if (armed)
