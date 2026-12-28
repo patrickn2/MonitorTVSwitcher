@@ -7,11 +7,11 @@ A Windows tray app that switches your PC between a **monitor** and a **TV** from
 ## Screenshots
 
 <p>
-  <img src="Assets/screenshot-settings.png" alt="Settings window: joystick trigger, display roles, and sound" width="560">
+  <img src="Assets/screenshot-settings-2.png" alt="Settings window: monitor switch, display roles, and sound" width="560">
 </p>
 
 <p>
-  <img src="Assets/screenshot-tray.png" alt="Tray menu to switch between monitor and TV" width="280">
+  <img src="Assets/screenshot-tray-2.png" alt="Tray menu to switch between monitor and TV" width="280">
 </p>
 
 ## Download 1.1
@@ -41,22 +41,22 @@ Re-check the installer yourself on [VirusTotal](https://www.virustotal.com/gui/f
 
 The app stays in the notification area.
 
-- **Joystick trigger** — record a button combination (hold together) or a sequence (press in order). When that input is seen, the app switches to the other display.
+- **Monitor switch** — record a button combination (hold together) or a sequence (press in order). When that input is seen, the app switches to the other display.
 - **Tray menu** — pick a display by name.
 - **Settings** — mark each screen as Auto, TV, or Monitor, and optionally pin a sound device to that screen.
 
-### Gamepad mouse control
+### Mouse control
 
-A second recorded joystick shortcut (combination or sequence, same as the display switch) toggles mouse mode on any screen:
+A second recorded shortcut (combination or sequence, same as the monitor switch) toggles mouse mode on any screen:
 
 - **Left stick** moves the pointer.
 - Record which buttons are **left click** and **right click** (hold to drag).
 - **Pointer speed** is adjustable in Settings.
 - **Test mouse** in Settings turns the pointer on immediately so you can try stick, clicks, and speed.
 - The same shortcut turns it off.
-- Display switching still works while mouse mode is on, from the joystick shortcut, the tray menu, or Settings. Click buttons are left out of the display-switch shortcut so a click does not also count as a switch button. Settings Switch buttons disable only while a switch is already running.
+- Display switching still works while mouse mode is on, from the monitor switch shortcut, the tray menu, or Settings. Click buttons are left out of the display-switch shortcut so a click does not also count as a switch button. Settings Switch buttons disable only while a switch is already running.
 
-Record the mouse shortcut and click buttons in **Settings → Gamepad mouse control**.
+Record the mouse shortcut and click buttons in **Settings → Mouse control**.
 
 When you switch:
 
