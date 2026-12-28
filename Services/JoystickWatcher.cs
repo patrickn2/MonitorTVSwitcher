@@ -25,6 +25,11 @@ internal sealed class JoystickWatcher : IDisposable
     private readonly ChordWatchState _mouseChord = new();
     private int _mouseSequenceIndex;
     private DateTime _lastMouseSequenceAt = DateTime.MinValue;
+    private readonly ChordWatchState _altTabChord = new();
+    private int _altTabSequenceIndex;
+    private DateTime _altTabLastSequenceAt = DateTime.MinValue;
+    private bool _altTabActive;
+    private AltTabCloseWatchState _altTabCloseState = new();
     private DateTime _chordLastDownAt = DateTime.MinValue;
     private DateTime _recordLastSequenceAt = DateTime.MinValue;
     private readonly Dictionary<string, ShortcutState> _shortcutStates = new(StringComparer.OrdinalIgnoreCase);
@@ -41,6 +46,9 @@ internal sealed class JoystickWatcher : IDisposable
 
     public event Action<string>? SwitchTriggered;
     public event Action? MouseToggleRequested;
+    public event Action? AltTabTriggered;
+    public event Action? AltTabCloseRequested;
+    public event Action? AltTabCancelRequested;
     public event Action<BindingCapturedEventArgs>? BindingCaptured;
     public event Action? DevicesChanged;
 
@@ -138,11 +146,33 @@ internal sealed class JoystickWatcher : IDisposable
         {
             _mouseSequenceIndex = 0;
             _lastMouseSequenceAt = DateTime.MinValue;
+            _altTabSequenceIndex = 0;
+            _altTabLastSequenceAt = DateTime.MinValue;
             foreach (var state in _shortcutStates.Values)
             {
                 state.SequenceIndex = 0;
                 state.LastSequenceAt = DateTime.MinValue;
             }
+        }
+    }
+
+    public bool IsAltTabActive
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _altTabActive;
+            }
+        }
+    }
+
+    public void SetAltTabActive(bool active)
+    {
+        lock (_gate)
+        {
+            _altTabActive = active;
+            _altTabCloseState = new AltTabCloseWatchState { WaitingForInitialRelease = active };
         }
     }
 
@@ -328,6 +358,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (IsRecording)
         {
+            CancelAltTabIfActive();
             HandleRecording(snapshots);
             StorePrevious(snapshots);
             return;
@@ -335,6 +366,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         if (IsBusy)
         {
+            CancelAltTabIfActive();
             ResetSequence();
             Mouse?.ReleaseButtons();
             StorePrevious(snapshots);
@@ -343,6 +375,18 @@ internal sealed class JoystickWatcher : IDisposable
 
         var settings = CurrentSettings;
         bool mouseEnabled = Mouse is { Enabled: true };
+        bool altTabClose = false;
+        if (IsAltTabActive)
+        {
+            foreach (var snapshot in snapshots)
+            {
+                _previousButtons.TryGetValue(snapshot.Guid, out var previousButtons);
+                if (UpdateAltTabClose(snapshot.Buttons, previousButtons, _altTabCloseState))
+                {
+                    altTabClose = true;
+                }
+            }
+        }
 
         var toggleSnapshots = mouseEnabled
             ? WithoutClickButtons(snapshots)
@@ -378,6 +422,33 @@ internal sealed class JoystickWatcher : IDisposable
             ResetSequence();
             StorePrevious(snapshots);
             return;
+        }
+
+        if (altTabClose)
+        {
+            AltTabCloseRequested?.Invoke();
+        }
+
+        if (!IsAltTabActive && settings.AltTabButtons.Count > 0)
+        {
+            bool altTabSuperset = ShortcutRules.HasStrictSupersetChord(
+                settings,
+                settings.AltTabTriggerKind,
+                settings.AltTabButtons);
+            bool altTabTriggered = TryTrigger(
+                settings.AltTabButtons,
+                settings.AltTabTriggerKind,
+                snapshots,
+                _altTabChord,
+                altTabSuperset,
+                ref _altTabSequenceIndex,
+                ref _altTabLastSequenceAt);
+            if (altTabTriggered)
+            {
+                AltTabTriggered?.Invoke();
+                StorePrevious(snapshots);
+                return;
+            }
         }
 
         var displaySnapshots = mouseEnabled
@@ -732,6 +803,9 @@ internal sealed class JoystickWatcher : IDisposable
             _mouseChord.Pending = false;
             _mouseChord.Blocked = true;
             _mouseChord.Armed = false;
+            _altTabChord.Pending = false;
+            _altTabChord.Blocked = true;
+            _altTabChord.Armed = false;
             foreach (var state in _shortcutStates.Values)
             {
                 state.Chord.Pending = false;
@@ -739,6 +813,72 @@ internal sealed class JoystickWatcher : IDisposable
                 state.Chord.Armed = false;
             }
         }
+    }
+
+    private void CancelAltTabIfActive()
+    {
+        if (IsAltTabActive)
+        {
+            AltTabCancelRequested?.Invoke();
+        }
+    }
+
+    internal static bool UpdateAltTabClose(bool[] pressed, bool[]? previous, AltTabCloseWatchState state)
+    {
+        bool anyDown = false;
+        for (int i = 0; i < pressed.Length; i++)
+        {
+            if (pressed[i])
+            {
+                anyDown = true;
+                break;
+            }
+        }
+
+        if (state.WaitingForInitialRelease)
+        {
+            if (!anyDown)
+            {
+                state.WaitingForInitialRelease = false;
+                state.Armed = true;
+            }
+
+            return false;
+        }
+
+        if (state.ClosePending)
+        {
+            if (state.PendingButton >= 0
+                && state.PendingButton < pressed.Length
+                && !pressed[state.PendingButton])
+            {
+                state.ClosePending = false;
+                state.PendingButton = -1;
+                state.Armed = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        if (!state.Armed || previous is null)
+        {
+            return false;
+        }
+
+        int count = Math.Min(pressed.Length, previous.Length);
+        for (int i = 0; i < count; i++)
+        {
+            if (pressed[i] && !previous[i])
+            {
+                state.Armed = false;
+                state.ClosePending = true;
+                state.PendingButton = i;
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private bool UpdateSequence(
@@ -865,6 +1005,14 @@ internal sealed class JoystickWatcher : IDisposable
         public bool Armed = true;
         public bool Pending;
         public bool Blocked;
+    }
+
+    internal sealed class AltTabCloseWatchState
+    {
+        public bool WaitingForInitialRelease = true;
+        public bool Armed;
+        public bool ClosePending;
+        public int PendingButton = -1;
     }
 
     private sealed class ShortcutState

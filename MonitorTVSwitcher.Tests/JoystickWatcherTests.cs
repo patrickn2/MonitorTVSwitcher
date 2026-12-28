@@ -91,4 +91,41 @@ public class JoystickWatcherTests
         Assert.False(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5, 6), hasStrictSuperset: true, state));
         Assert.True(JoystickWatcher.UpdateChord([4, 5, 6], Buttons(4, 5), hasStrictSuperset: true, state));
     }
+
+    [Fact]
+    public void AltTab_close_waits_for_new_press_then_release()
+    {
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+        bool[] held = Buttons(2, 3);
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(held, Buttons(), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(held, held, state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(), held, state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(5), Buttons(), state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(Buttons(), Buttons(5), state));
+    }
+
+    [Fact]
+    public void AltTab_close_ignores_initial_held_buttons()
+    {
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+        bool[] held = Buttons(0, 1);
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(held, Buttons(), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(held, held, state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(), held, state));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(7)]
+    public void AltTab_close_handles_any_button(int index)
+    {
+        var state = new JoystickWatcher.AltTabCloseWatchState();
+
+        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(), Buttons(), state));
+        Assert.False(JoystickWatcher.UpdateAltTabClose(Buttons(index), Buttons(), state));
+        Assert.True(JoystickWatcher.UpdateAltTabClose(Buttons(), Buttons(index), state));
+    }
 }
