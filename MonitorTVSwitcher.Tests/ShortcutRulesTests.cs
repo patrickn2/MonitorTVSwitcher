@@ -300,6 +300,62 @@ public class ShortcutRulesTests
     }
 
     [Fact]
+    public void FindConflict_finds_alt_tab_shortcut_as_Alt_Tab()
+    {
+        var settings = new AppSettings
+        {
+            AltTabTriggerKind = TriggerKind.Chord,
+            AltTabButtons = [2, 3]
+        };
+
+        Assert.Equal(
+            "Alt+Tab",
+            ShortcutRules.FindConflict(settings, TriggerKind.Chord, [3, 2]));
+        Assert.Null(ShortcutRules.FindConflict(
+            settings,
+            TriggerKind.Chord,
+            [3, 2],
+            excludeAltTab: true));
+    }
+
+    [Fact]
+    public void GetSwitchShortcuts_flags_tv_conflicting_with_alt_tab_shortcut()
+    {
+        var settings = new AppSettings
+        {
+            AltTabTriggerKind = TriggerKind.Chord,
+            AltTabButtons = [2, 3],
+            Displays =
+            [
+                new DisplayOverride
+                {
+                    DevicePath = @"\\?\DISPLAY#A",
+                    DisplayName = "Living Room TV",
+                    TriggerKind = TriggerKind.Chord,
+                    Buttons = [3, 2]
+                }
+            ]
+        };
+
+        var shortcut = Assert.Single(ShortcutRules.GetSwitchShortcuts(settings));
+
+        Assert.Equal("Alt+Tab", shortcut.ConflictWith);
+    }
+
+    [Fact]
+    public void HasStrictSupersetChord_detects_longer_chord_from_alt_tab()
+    {
+        var settings = new AppSettings
+        {
+            AltTabTriggerKind = TriggerKind.Chord,
+            AltTabButtons = [4, 5, 6]
+        };
+
+        Assert.True(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Chord, [4, 5]));
+        Assert.False(ShortcutRules.HasStrictSupersetChord(settings, TriggerKind.Chord, [4, 5, 6]));
+    }
+
+    [Fact]
     public void GetSwitchShortcuts_does_not_flag_tv_sequence_against_mouse_chord_with_same_set()
     {
         var settings = new AppSettings

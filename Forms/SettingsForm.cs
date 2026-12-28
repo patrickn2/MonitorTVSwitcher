@@ -31,6 +31,10 @@ internal sealed class SettingsForm : Form
     private readonly ToolTip _toolTip = new() { AutoPopDelay = 5000, InitialDelay = 400, ReshowDelay = 100 };
     private readonly Label _mouseBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
     private readonly Button _mouseRecordButton;
+    private readonly RadioButton _altTabChordRadio = new() { Text = "Combination (hold together)", AutoSize = true };
+    private readonly RadioButton _altTabSequenceRadio = new() { Text = "Sequence (press in order)", AutoSize = true };
+    private readonly Label _altTabBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
+    private readonly Button _altTabRecordButton;
     private readonly Label _leftClickLabel = new() { AutoSize = true };
     private readonly Button _leftClickRecordButton;
     private readonly Label _rightClickLabel = new() { AutoSize = true };
@@ -77,6 +81,14 @@ internal sealed class SettingsForm : Form
 
         _mouseRecordButton = CreateIconButton(
             "Record mouse shortcut",
+            DrawRecordIcon,
+            34,
+            activeDrawIcon: DrawStopIcon,
+            activeTooltip: "Stop recording",
+            restingIconColor: RecordRed,
+            activeIconColor: RecordRed);
+        _altTabRecordButton = CreateIconButton(
+            "Record Alt+Tab shortcut",
             DrawRecordIcon,
             34,
             activeDrawIcon: DrawStopIcon,
@@ -153,6 +165,7 @@ internal sealed class SettingsForm : Form
         cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         AddCard(cards, BuildTriggerCard());
         AddCard(cards, BuildMouseCard());
+        AddCard(cards, BuildAltTabCard());
         AddCard(cards, BuildDisplayCard());
         AddCard(cards, BuildStartupCard());
         scroll.Controls.Add(cards);
@@ -209,7 +222,28 @@ internal sealed class SettingsForm : Form
             _settings.MouseTriggerKind = TriggerKind.Sequence;
             Save();
         };
+        _altTabChordRadio.CheckedChanged += (_, _) =>
+        {
+            if (_suppressEvents || !_altTabChordRadio.Checked)
+            {
+                return;
+            }
+
+            _settings.AltTabTriggerKind = TriggerKind.Chord;
+            Save();
+        };
+        _altTabSequenceRadio.CheckedChanged += (_, _) =>
+        {
+            if (_suppressEvents || !_altTabSequenceRadio.Checked)
+            {
+                return;
+            }
+
+            _settings.AltTabTriggerKind = TriggerKind.Sequence;
+            Save();
+        };
         _mouseRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.Mouse);
+        _altTabRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.AltTab);
         _leftClickRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.LeftClick);
         _rightClickRecordButton.Click += (_, _) => ToggleRecord(RecordTarget.RightClick);
         _speedBar.ValueChanged += (_, _) =>
@@ -512,6 +546,30 @@ internal sealed class SettingsForm : Form
         speedRow.Controls.Add(_speedBar, 1, 0);
         speedRow.Controls.Add(_mouseTestButton, 2, 0);
         AddCardRow(card, speedRow, ref row);
+        return card;
+    }
+
+    private Control BuildAltTabCard()
+    {
+        var card = CreateCard("Alt+Tab", "Open the Windows Alt+Tab switcher from the controller. It stays open until you press and release any controller button.");
+        int row = card.RowCount;
+
+        AddCardRow(card, CreateSectionLabel("Toggle shortcut"), ref row);
+        _altTabChordRadio.Margin = new Padding(0, 0, 16, 0);
+        _altTabSequenceRadio.Margin = Padding.Empty;
+        var kindRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            WrapContents = false,
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty
+        };
+        kindRow.Controls.Add(_altTabChordRadio);
+        kindRow.Controls.Add(_altTabSequenceRadio);
+        AddCardRow(card, kindRow, ref row);
+        AddCardRow(card, CreateFieldActionRow(_altTabBindingLabel, _altTabRecordButton), ref row);
         return card;
     }
 
@@ -945,6 +1003,8 @@ internal sealed class SettingsForm : Form
         _suppressEvents = true;
         _mouseChordRadio.Checked = _settings.MouseTriggerKind == TriggerKind.Chord;
         _mouseSequenceRadio.Checked = _settings.MouseTriggerKind == TriggerKind.Sequence;
+        _altTabChordRadio.Checked = _settings.AltTabTriggerKind == TriggerKind.Chord;
+        _altTabSequenceRadio.Checked = _settings.AltTabTriggerKind == TriggerKind.Sequence;
         _speedBar.Value = Math.Clamp(_settings.MouseSpeed, 1, 100);
         _startWithWindows.Checked = StartupService.IsEnabled();
         _settings.StartWithWindows = _startWithWindows.Checked;
@@ -1554,6 +1614,15 @@ internal sealed class SettingsForm : Form
                 ? "Hold the buttons, then release…"
                 : "Press the buttons in order…";
         }
+        else if (target == RecordTarget.AltTab)
+        {
+            kind = _settings.AltTabTriggerKind;
+            recordButton = _altTabRecordButton;
+            bindingLabel = _altTabBindingLabel;
+            prompt = kind == TriggerKind.Chord
+                ? "Hold the buttons, then release…"
+                : "Press the buttons in order…";
+        }
         else if (target == RecordTarget.LeftClick)
         {
             kind = TriggerKind.Sequence;
@@ -1624,6 +1693,25 @@ internal sealed class SettingsForm : Form
 
                 _settings.MouseTriggerKind = e.Kind;
                 _settings.MouseButtons = e.Buttons.ToList();
+                break;
+            case RecordTarget.AltTab:
+                var altTabConflict = ShortcutRules.FindConflict(
+                    _settings,
+                    e.Kind,
+                    e.Buttons,
+                    excludeDisplayPath: null,
+                    excludeMouse: false,
+                    excludeAltTab: true);
+                if (altTabConflict is not null)
+                {
+                    ResetRecordButtons();
+                    RefreshBindingLabels();
+                    SetBindingMessage(_altTabBindingLabel, $"Shortcut already used by {altTabConflict}");
+                    return;
+                }
+
+                _settings.AltTabTriggerKind = e.Kind;
+                _settings.AltTabButtons = e.Buttons.ToList();
                 break;
             case RecordTarget.LeftClick:
                 if (e.Buttons.Count > 0)
@@ -1713,6 +1801,7 @@ internal sealed class SettingsForm : Form
         }
 
         UpdateMouseBindingLabel();
+        UpdateAltTabBindingLabel();
         UpdateClickLabels();
     }
 
@@ -1728,6 +1817,11 @@ internal sealed class SettingsForm : Form
     private void UpdateMouseBindingLabel()
     {
         SetBindingValue(_mouseBindingLabel, _settings.MouseTriggerKind, _settings.MouseButtons);
+    }
+
+    private void UpdateAltTabBindingLabel()
+    {
+        SetBindingValue(_altTabBindingLabel, _settings.AltTabTriggerKind, _settings.AltTabButtons);
     }
 
     private void UpdateClickLabels()
@@ -1789,6 +1883,7 @@ internal sealed class SettingsForm : Form
         }
 
         SetIconButtonState(_mouseRecordButton, false);
+        SetIconButtonState(_altTabRecordButton, false);
         SetIconButtonState(_leftClickRecordButton, false);
         SetIconButtonState(_rightClickRecordButton, false);
     }

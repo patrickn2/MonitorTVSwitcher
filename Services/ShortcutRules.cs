@@ -54,6 +54,12 @@ internal static class ShortcutRules
             return true;
         }
 
+        if (settings.AltTabTriggerKind == TriggerKind.Chord
+            && IsStrictSuperset(set, settings.AltTabButtons))
+        {
+            return true;
+        }
+
         foreach (var display in settings.Displays)
         {
             if (display.TriggerKind == TriggerKind.Chord
@@ -82,7 +88,8 @@ internal static class ShortcutRules
         TriggerKind kind,
         IReadOnlyList<int> buttons,
         string? excludeDisplayPath = null,
-        bool excludeMouse = false)
+        bool excludeMouse = false,
+        bool excludeAltTab = false)
     {
         foreach (var display in settings.Displays)
         {
@@ -108,6 +115,13 @@ internal static class ShortcutRules
             && AreEquivalent(settings.MouseTriggerKind, settings.MouseButtons, kind, buttons))
         {
             return "Mouse control";
+        }
+
+        if (!excludeAltTab
+            && settings.AltTabButtons.Count > 0
+            && AreEquivalent(settings.AltTabTriggerKind, settings.AltTabButtons, kind, buttons))
+        {
+            return "Alt+Tab";
         }
 
         return null;
