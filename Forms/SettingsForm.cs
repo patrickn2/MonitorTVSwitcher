@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using MonitorTVSwitcher.Models;
 using MonitorTVSwitcher.Services;
 
@@ -5,23 +6,30 @@ namespace MonitorTVSwitcher.Forms;
 
 internal sealed class SettingsForm : Form
 {
+    private static readonly Color PageBack = Color.FromArgb(244, 246, 249);
+    private static readonly Color CardBorder = Color.FromArgb(221, 227, 234);
+    private static readonly Color TileBack = Color.FromArgb(248, 250, 252);
+    private static readonly Color TextPrimary = Color.FromArgb(15, 23, 42);
+    private static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+    private static readonly Color Accent = Color.FromArgb(37, 99, 235);
+    private static readonly Color AccentHover = Color.FromArgb(29, 78, 216);
+
     private readonly JoystickWatcher _joystick;
     private readonly DisplaySwitchService _switcher;
     private readonly GamepadMouseService _mouse;
     private AppSettings _settings;
 
     private readonly Dictionary<string, TvShortcutControls> _shortcutControls = new(StringComparer.OrdinalIgnoreCase);
-    private GroupBox _switchGroup = null!;
-    private Panel _switchScroll = null!;
-    private FlowLayoutPanel _switchLayout = null!;
+    private TableLayoutPanel _switchLayout = null!;
+    private TableLayoutPanel _displayTable = null!;
     private readonly RadioButton _mouseChordRadio = new() { Text = "Combination (hold together)", AutoSize = true };
     private readonly RadioButton _mouseSequenceRadio = new() { Text = "Sequence (press in order)", AutoSize = true };
     private readonly Label _mouseBindingLabel = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
-    private readonly Button _mouseRecordButton = new() { Text = "Record", AutoSize = true };
+    private readonly Button _mouseRecordButton = CreateButton("Record");
     private readonly Label _leftClickLabel = new() { AutoSize = true };
-    private readonly Button _leftClickRecordButton = new() { Text = "Record", AutoSize = true };
+    private readonly Button _leftClickRecordButton = CreateButton("Record");
     private readonly Label _rightClickLabel = new() { AutoSize = true };
-    private readonly Button _rightClickRecordButton = new() { Text = "Record", AutoSize = true };
+    private readonly Button _rightClickRecordButton = CreateButton("Record");
     private readonly Label _speedLabel = new() { AutoSize = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TrackBar _speedBar = new()
     {
@@ -31,14 +39,8 @@ internal sealed class SettingsForm : Form
         Width = 220,
         AutoSize = true
     };
-    private readonly Button _mouseTestButton = new() { Text = "Test mouse", AutoSize = true };
+    private readonly Button _mouseTestButton = CreateButton("Test mouse", 104, primary: true);
     private readonly CheckBox _startWithWindows = new() { Text = "Start with Windows", AutoSize = true };
-    private readonly TableLayoutPanel _displayTable = new()
-    {
-        ColumnCount = 4,
-        AutoSize = true,
-        Dock = DockStyle.Top
-    };
     private readonly Label _statusLabel = new() { AutoEllipsis = true, Dock = DockStyle.Fill };
     private bool _suppressEvents;
 
@@ -67,8 +69,10 @@ internal sealed class SettingsForm : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 760);
+        ClientSize = new Size(620, 760);
+        BackColor = PageBack;
         Font = new Font("Segoe UI", 9F);
+        DoubleBuffered = true;
         ShowInTaskbar = true;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath);
 
@@ -76,27 +80,68 @@ internal sealed class SettingsForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 6,
-            Padding = new Padding(12)
+            RowCount = 2,
+            BackColor = PageBack,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
-        root.Controls.Add(BuildTriggerGroup(), 0, 0);
-        root.Controls.Add(BuildMouseGroup(), 0, 1);
-        root.Controls.Add(_startWithWindows, 0, 2);
-        root.Controls.Add(BuildDisplayGroup(), 0, 3);
-        root.Controls.Add(_statusLabel, 0, 4);
+        var scroll = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = PageBack,
+            Padding = new Padding(16, 12, 16, 2)
+        };
+        var cards = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = PageBack,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AddCard(cards, BuildTriggerCard());
+        AddCard(cards, BuildMouseCard());
+        AddCard(cards, BuildDisplayCard());
+        AddCard(cards, BuildStartupCard());
+        scroll.Controls.Add(cards);
+        root.Controls.Add(scroll, 0, 0);
 
-        var close = new Button { Text = "Close", AutoSize = true, Anchor = AnchorStyles.Right };
+        var footer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.White,
+            Padding = new Padding(16, 10, 16, 12),
+            Margin = Padding.Empty
+        };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.Paint += (_, e) =>
+        {
+            using var pen = new Pen(CardBorder);
+            e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+        };
+        _statusLabel.ForeColor = TextMuted;
+        _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _statusLabel.Margin = new Padding(0, 0, 12, 0);
+        var close = CreateButton("Close", 88);
+        close.Anchor = AnchorStyles.Right;
+        close.Margin = Padding.Empty;
         close.Click += (_, _) => ScheduleHide();
-        var closeHost = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, AutoSize = true };
-        closeHost.Controls.Add(close);
-        root.Controls.Add(closeHost, 0, 5);
+        footer.Controls.Add(_statusLabel, 0, 0);
+        footer.Controls.Add(close, 1, 0);
+        root.Controls.Add(footer, 0, 1);
 
         Controls.Add(root);
 
@@ -292,101 +337,326 @@ internal sealed class SettingsForm : Form
         AppLog.Write($"Settings hidden; gamepad mouse enabled={_mouse.Enabled}");
     }
 
-    private Control BuildTriggerGroup()
+    private Control BuildTriggerCard()
     {
-        _switchGroup = new GroupBox
-        {
-            Text = "Monitor switch",
-            Dock = DockStyle.Top,
-            Height = 84,
-            Padding = new Padding(8)
-        };
-
-        _switchScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        _switchLayout = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false
-        };
-        _switchScroll.Controls.Add(_switchLayout);
-        _switchGroup.Controls.Add(_switchScroll);
-        return _switchGroup;
-    }
-
-    private Control BuildMouseGroup()
-    {
-        var group = new GroupBox
-        {
-            Text = "Mouse control",
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            Padding = new Padding(8)
-        };
-
-        var layout = new FlowLayoutPanel
+        var card = CreateCard("Monitor switch", "Record one shortcut per TV. Press it to switch, or press again to return to the monitor.");
+        int row = card.RowCount;
+        _switchLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
             AutoSize = true,
-            WrapContents = false
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = Color.White,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        layout.Controls.Add(new Label
-        {
-            Text = "Left stick moves the pointer on any screen. Record which buttons click, then use Test mouse to try it.",
-            AutoSize = true,
-            MaximumSize = new Size(500, 0)
-        });
-        layout.Controls.Add(_mouseChordRadio);
-        layout.Controls.Add(_mouseSequenceRadio);
-        layout.Controls.Add(_mouseBindingLabel);
-        layout.Controls.Add(_mouseRecordButton);
-        layout.Controls.Add(BuildClickRow("Left click (LMB)", _leftClickLabel, _leftClickRecordButton));
-        layout.Controls.Add(BuildClickRow("Right click (RMB)", _rightClickLabel, _rightClickRecordButton));
-        layout.Controls.Add(_speedLabel);
-        layout.Controls.Add(_speedBar);
-        layout.Controls.Add(_mouseTestButton);
-        group.Controls.Add(layout);
-        return group;
+        _switchLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AddCardRow(card, _switchLayout, ref row);
+        return card;
     }
 
-    private static Control BuildClickRow(string caption, Label value, Button record)
+    private Control BuildMouseCard()
     {
-        var row = new FlowLayoutPanel
+        var card = CreateCard("Mouse control", "Left stick moves the pointer. Record a toggle and click buttons, then test it.");
+        int row = card.RowCount;
+
+        AddCardRow(card, CreateSectionLabel("Toggle shortcut"), ref row);
+        _mouseChordRadio.Margin = new Padding(0, 0, 16, 0);
+        _mouseSequenceRadio.Margin = Padding.Empty;
+        var kindRow = new FlowLayoutPanel
         {
+            Dock = DockStyle.Fill,
             AutoSize = true,
             WrapContents = false,
-            FlowDirection = FlowDirection.LeftToRight,
-            Margin = new Padding(0, 4, 0, 0)
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty
         };
-        row.Controls.Add(new Label
+        kindRow.Controls.Add(_mouseChordRadio);
+        kindRow.Controls.Add(_mouseSequenceRadio);
+        AddCardRow(card, kindRow, ref row);
+
+        AddCardRow(card, CreateFieldActionRow(_mouseBindingLabel, _mouseRecordButton), ref row);
+        AddCardRow(card, CreateSectionLabel("Click buttons"), ref row);
+
+        var clicks = new TableLayoutPanel
         {
-            Text = caption + ":",
+            Dock = DockStyle.Fill,
             AutoSize = true,
-            Padding = new Padding(0, 6, 8, 0)
-        });
-        row.Controls.Add(value);
-        row.Controls.Add(record);
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 8),
+            Padding = Padding.Empty
+        };
+        clicks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        clicks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+
+        var leftTile = BuildClickTile("Left click (LMB)", _leftClickLabel, _leftClickRecordButton);
+        leftTile.Margin = new Padding(0, 0, 6, 0);
+        var rightTile = BuildClickTile("Right click (RMB)", _rightClickLabel, _rightClickRecordButton);
+        rightTile.Margin = new Padding(6, 0, 0, 0);
+        clicks.Controls.Add(leftTile, 0, 0);
+        clicks.Controls.Add(rightTile, 1, 0);
+        AddCardRow(card, clicks, ref row);
+
+        _speedLabel.AutoSize = true;
+        _speedLabel.ForeColor = TextPrimary;
+        _speedLabel.Margin = new Padding(0, 0, 12, 0);
+        _speedLabel.Anchor = AnchorStyles.Left;
+        _speedBar.Dock = DockStyle.Fill;
+        _speedBar.AutoSize = false;
+        _speedBar.Height = 40;
+        _speedBar.Margin = new Padding(0, 2, 8, 0);
+        _mouseTestButton.Anchor = AnchorStyles.Right;
+        _mouseTestButton.Margin = Padding.Empty;
+
+        var speedRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = Color.White,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        speedRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        speedRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        speedRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        speedRow.Controls.Add(_speedLabel, 0, 0);
+        speedRow.Controls.Add(_speedBar, 1, 0);
+        speedRow.Controls.Add(_mouseTestButton, 2, 0);
+        AddCardRow(card, speedRow, ref row);
+        return card;
+    }
+
+    private Control BuildDisplayCard()
+    {
+        var card = CreateCard("Displays", "Choose which screen is the monitor or TV, and optionally set its sound device.");
+        int row = card.RowCount;
+        _displayTable = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 4,
+            RowCount = 0,
+            BackColor = Color.White,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 17));
+        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
+        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
+        AddCardRow(card, _displayTable, ref row);
+        return card;
+    }
+
+    private Control BuildStartupCard()
+    {
+        var card = CreateCard(null, null);
+        card.Padding = new Padding(18, 11, 18, 11);
+        _startWithWindows.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        _startWithWindows.ForeColor = TextPrimary;
+        _startWithWindows.AutoSize = true;
+        _startWithWindows.Margin = Padding.Empty;
+        var line = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.White,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var note = new Label
+        {
+            Text = "Launch Monitor/TV Switcher automatically when you sign in.",
+            AutoSize = true,
+            ForeColor = TextMuted,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(12, 1, 0, 0)
+        };
+        line.Controls.Add(_startWithWindows, 0, 0);
+        line.Controls.Add(note, 1, 0);
+        int row = 0;
+        AddCardRow(card, line, ref row);
+        return card;
+    }
+
+    private static CardTable CreateCard(string? title, string? subtitle)
+    {
+        var card = new CardTable();
+        int row = 0;
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            AddCardRow(card, new Label
+            {
+                Text = title,
+                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+                ForeColor = TextPrimary,
+                BackColor = Color.White,
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, subtitle is null ? 4 : 0)
+            }, ref row);
+        }
+
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            AddCardRow(card, new Label
+            {
+                Text = subtitle,
+                Font = new Font("Segoe UI", 8.5F),
+                ForeColor = TextMuted,
+                BackColor = Color.White,
+                AutoSize = true,
+                MaximumSize = new Size(540, 0),
+                Margin = new Padding(0, 0, 0, 6)
+            }, ref row);
+        }
+
+        return card;
+    }
+
+    private static void AddCard(TableLayoutPanel cards, Control card)
+    {
+        int row = cards.RowCount;
+        cards.RowCount = row + 1;
+        cards.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        cards.Controls.Add(card, 0, row);
+    }
+
+    private static void AddCardRow(TableLayoutPanel table, Control control, ref int row)
+    {
+        table.RowCount = row + 1;
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        table.Controls.Add(control, 0, row);
+        row++;
+    }
+
+    private static Label CreateSectionLabel(string text)
+    {
+        return new Label
+        {
+            Text = text.ToUpperInvariant(),
+            Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+            ForeColor = TextMuted,
+            BackColor = Color.White,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+    }
+
+    private static TableLayoutPanel CreateFieldActionRow(Label label, Button button)
+    {
+        var row = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 8),
+            Padding = Padding.Empty
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        label.AutoSize = false;
+        label.Dock = DockStyle.Fill;
+        label.AutoEllipsis = true;
+        label.TextAlign = ContentAlignment.MiddleLeft;
+        label.ForeColor = TextPrimary;
+        label.Margin = new Padding(0, 0, 12, 0);
+        button.Anchor = AnchorStyles.Right;
+        button.Margin = Padding.Empty;
+        row.Controls.Add(label, 0, 0);
+        row.Controls.Add(button, 1, 0);
         return row;
     }
 
-    private Control BuildDisplayGroup()
+    private static TableLayoutPanel BuildClickTile(string caption, Label value, Button record)
     {
-        var group = new GroupBox
+        var tile = new TableLayoutPanel
         {
-            Text = "Displays",
             Dock = DockStyle.Fill,
-            Padding = new Padding(8)
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = TileBack,
+            Padding = new Padding(12, 8, 12, 8),
+            Margin = Padding.Empty
         };
+        tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tile.Controls.Add(new Label
+        {
+            Text = caption,
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = TextMuted,
+            BackColor = TileBack,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 2)
+        }, 0, 0);
 
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
-        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
-        _displayTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14));
-        scroll.Controls.Add(_displayTable);
-        group.Controls.Add(scroll);
-        return group;
+        var line = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = TileBack,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        value.AutoSize = false;
+        value.Dock = DockStyle.Fill;
+        value.AutoEllipsis = true;
+        value.TextAlign = ContentAlignment.MiddleLeft;
+        value.ForeColor = TextPrimary;
+        value.Margin = new Padding(0, 0, 8, 0);
+        record.Anchor = AnchorStyles.Right;
+        record.Margin = Padding.Empty;
+        line.Controls.Add(value, 0, 0);
+        line.Controls.Add(record, 1, 0);
+        tile.Controls.Add(line, 0, 1);
+        return tile;
+    }
+
+    private static Button CreateButton(string text, int width = 92, bool primary = false)
+    {
+        var button = new Button
+        {
+            Text = text,
+            AutoSize = false,
+            Size = new Size(width, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = primary ? Accent : Color.White,
+            ForeColor = primary ? Color.White : TextPrimary,
+            Font = new Font("Segoe UI", 9F),
+            Cursor = Cursors.Hand,
+            Margin = Padding.Empty,
+            UseVisualStyleBackColor = false
+        };
+        button.FlatAppearance.BorderSize = primary ? 0 : 1;
+        button.FlatAppearance.BorderColor = CardBorder;
+        button.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Color.FromArgb(241, 245, 249);
+        button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(30, 64, 175) : Color.FromArgb(226, 232, 240);
+        return button;
     }
 
     private void LoadValues()
@@ -413,7 +683,7 @@ internal sealed class SettingsForm : Form
         AddHeader("Display", 0);
         AddHeader("Role", 1);
         AddHeader("Sound", 2);
-        AddHeader("", 3);
+        AddHeader("Action", 3);
 
         var displays = DisplayService.Enumerate();
         var audio = AudioService.GetPlaybackDevices();
@@ -421,23 +691,28 @@ internal sealed class SettingsForm : Form
         int row = 1;
         foreach (var display in displays)
         {
-            _displayTable.RowCount++;
+            AddDisplayRow();
             var mapping = _settings.GetOrCreateOverride(display.DevicePath);
             mapping.DisplayName = display.MenuLabel;
 
             var name = new Label
             {
                 Text = display.MenuLabel,
-                AutoSize = true,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(3, 8, 3, 3)
+                AutoSize = false,
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = TextPrimary,
+                BackColor = Color.White,
+                Margin = new Padding(0, 0, 8, 0)
             };
 
             var role = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 110,
-                Tag = display.DevicePath
+                Dock = DockStyle.Fill,
+                Tag = display.DevicePath,
+                Margin = new Padding(0, 5, 8, 5)
             };
             role.Items.AddRange(["Auto", "TV", "Monitor"]);
             role.SelectedIndex = mapping.Role switch
@@ -451,10 +726,11 @@ internal sealed class SettingsForm : Form
             var sound = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 170,
+                Dock = DockStyle.Fill,
                 Tag = display.DevicePath,
                 DisplayMember = "Name",
-                ValueMember = "Id"
+                ValueMember = "Id",
+                Margin = new Padding(0, 5, 8, 5)
             };
             var autoItem = new AudioChoice("Auto", null);
             sound.Items.Add(autoItem);
@@ -480,13 +756,11 @@ internal sealed class SettingsForm : Form
             sound.SelectedIndex = selected;
             sound.SelectedIndexChanged += SoundChanged;
 
-            var switchButton = new Button
-            {
-                Text = "Switch",
-                AutoSize = true,
-                Tag = display.DevicePath,
-                Enabled = !_switcher.IsBusy
-            };
+            var switchButton = CreateButton("Switch", 78, primary: true);
+            switchButton.Tag = display.DevicePath;
+            switchButton.Enabled = !_switcher.IsBusy;
+            switchButton.Dock = DockStyle.Fill;
+            switchButton.Margin = new Padding(0, 3, 0, 3);
             switchButton.Click += (_, _) =>
             {
                 AppLog.Write($"Settings Switch clicked {display.MenuLabel}");
@@ -502,17 +776,32 @@ internal sealed class SettingsForm : Form
 
         if (displays.Count == 0)
         {
-            _displayTable.RowCount++;
-            _displayTable.Controls.Add(new Label
+            _displayTable.RowCount = row + 1;
+            _displayTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            var empty = new Label
             {
                 Text = "No displays were detected.",
-                AutoSize = true
-            }, 0, row);
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = TextMuted,
+                BackColor = Color.White,
+                Margin = Padding.Empty
+            };
+            _displayTable.Controls.Add(empty, 0, row);
+            _displayTable.SetColumnSpan(empty, 4);
         }
 
-        _displayTable.ResumeLayout();
+        _displayTable.ResumeLayout(true);
         RebuildSwitchBlocks();
         Save();
+    }
+
+    private void AddDisplayRow()
+    {
+        int row = _displayTable.RowCount;
+        _displayTable.RowCount = row + 1;
+        _displayTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
     }
 
     private void RebuildSwitchBlocks()
@@ -524,6 +813,8 @@ internal sealed class SettingsForm : Form
 
         _switchLayout.SuspendLayout();
         _switchLayout.Controls.Clear();
+        _switchLayout.RowStyles.Clear();
+        _switchLayout.RowCount = 0;
         _shortcutControls.Clear();
 
         var displays = DisplayService.Enumerate();
@@ -568,74 +859,98 @@ internal sealed class SettingsForm : Form
 
             var mapping = _settings.GetOrCreateOverride(entry.Path);
             string path = entry.Path;
-            var block = new FlowLayoutPanel
+            var block = new TableLayoutPanel
             {
+                Dock = DockStyle.Fill,
                 AutoSize = true,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                Margin = new Padding(0, 0, 0, 8)
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                RowCount = 4,
+                BackColor = TileBack,
+                Padding = new Padding(12, 8, 12, 8),
+                Margin = new Padding(0, 0, 0, 6)
             };
+            block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            block.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (int i = 0; i < 4; i++)
+            {
+                block.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
 
-            block.Controls.Add(new Label
+            var nameLabel = new Label
             {
                 Text = label,
-                Font = new Font(Font, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = TextPrimary,
+                BackColor = TileBack,
+                AutoSize = false,
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = new Padding(0, 0, 10, 0)
+            };
+            var record = CreateButton("Record");
+            record.Anchor = AnchorStyles.Right;
+            record.Margin = Padding.Empty;
+            block.Controls.Add(nameLabel, 0, 0);
+            block.Controls.Add(record, 1, 0);
+
+            var chord = new RadioButton
+            {
+                Text = "Combination (hold together)",
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 2)
-            });
+                Checked = mapping.TriggerKind == TriggerKind.Chord,
+                BackColor = TileBack,
+                Margin = new Padding(0, 0, 16, 0)
+            };
+            var sequence = new RadioButton
+            {
+                Text = "Sequence (press in order)",
+                AutoSize = true,
+                Checked = mapping.TriggerKind == TriggerKind.Sequence,
+                BackColor = TileBack,
+                Margin = Padding.Empty
+            };
+            var kindRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = TileBack,
+                Margin = new Padding(0, 2, 0, 2),
+                Padding = Padding.Empty
+            };
+            kindRow.Controls.Add(chord);
+            kindRow.Controls.Add(sequence);
+            block.Controls.Add(kindRow, 0, 1);
+            block.SetColumnSpan(kindRow, 2);
+
+            var binding = new Label
+            {
+                Text = FormatBinding(mapping.TriggerKind, mapping.Buttons),
+                AutoSize = true,
+                ForeColor = TextPrimary,
+                BackColor = TileBack,
+                MaximumSize = new Size(500, 0),
+                Margin = new Padding(0, 2, 0, 0)
+            };
+            block.Controls.Add(binding, 0, 2);
+            block.SetColumnSpan(binding, 2);
 
             conflicts.TryGetValue(path, out var conflict);
             var warning = new Label
             {
                 Text = conflict is null ? "" : $"Shortcut conflicts with {conflict} — record a new one.",
                 ForeColor = Color.Firebrick,
+                BackColor = TileBack,
                 AutoSize = true,
-                MaximumSize = new Size(480, 0),
+                MaximumSize = new Size(500, 0),
                 Visible = conflict is not null,
-                Margin = new Padding(0, 0, 0, 2)
+                Margin = new Padding(0, 4, 0, 0)
             };
-            block.Controls.Add(warning);
-
-            var chord = new RadioButton
-            {
-                Text = "Combination (hold together)",
-                AutoSize = true,
-                Checked = mapping.TriggerKind == TriggerKind.Chord
-            };
-            var sequence = new RadioButton
-            {
-                Text = "Sequence (press in order)",
-                AutoSize = true,
-                Checked = mapping.TriggerKind == TriggerKind.Sequence
-            };
-            var kindRow = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                Margin = new Padding(0, 0, 0, 2)
-            };
-            kindRow.Controls.Add(chord);
-            kindRow.Controls.Add(sequence);
-            block.Controls.Add(kindRow);
-
-            var binding = new Label
-            {
-                Text = FormatBinding(mapping.TriggerKind, mapping.Buttons),
-                AutoSize = true,
-                MaximumSize = new Size(380, 0),
-                Margin = new Padding(3, 6, 8, 0)
-            };
-            var record = new Button { Text = "Record", AutoSize = true };
-            var bindingRow = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
-            };
-            bindingRow.Controls.Add(binding);
-            bindingRow.Controls.Add(record);
-            block.Controls.Add(bindingRow);
+            block.Controls.Add(warning, 0, 3);
+            block.SetColumnSpan(warning, 2);
 
             var controls = new TvShortcutControls
             {
@@ -672,21 +987,33 @@ internal sealed class SettingsForm : Form
             };
             record.Click += (_, _) => ToggleRecord(RecordTarget.DisplaySwitch, path);
 
-            _switchLayout.Controls.Add(block);
+            AddSwitchRow(block);
         }
 
         if (entries.Count == 0)
         {
-            _switchLayout.Controls.Add(new Label
+            var empty = new Label
             {
                 Text = "No TVs configured. Set a display role to TV.",
-                AutoSize = true
-            });
+                AutoSize = true,
+                ForeColor = TextMuted,
+                BackColor = Color.White,
+                Margin = new Padding(0, 2, 0, 2)
+            };
+            _switchLayout.RowCount = 1;
+            _switchLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _switchLayout.Controls.Add(empty, 0, 0);
         }
 
-        _switchGroup.Height = Math.Clamp(entries.Count * 112 + 28, 84, 320);
-        _switchScroll.AutoScrollPosition = Point.Empty;
-        _switchLayout.ResumeLayout();
+        _switchLayout.ResumeLayout(true);
+    }
+
+    private void AddSwitchRow(Control block)
+    {
+        int row = _switchLayout.RowCount;
+        _switchLayout.RowCount = row + 1;
+        _switchLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _switchLayout.Controls.Add(block, 0, row);
     }
 
     private void AddHeader(string text, int column)
@@ -694,13 +1021,19 @@ internal sealed class SettingsForm : Form
         if (_displayTable.RowCount == 0)
         {
             _displayTable.RowCount = 1;
+            _displayTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
         }
 
         _displayTable.Controls.Add(new Label
         {
-            Text = text,
-            Font = new Font(Font, FontStyle.Bold),
-            AutoSize = true
+            Text = text.ToUpperInvariant(),
+            Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+            ForeColor = TextMuted,
+            BackColor = Color.White,
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = column == 3 ? Padding.Empty : new Padding(0, 0, 8, 0)
         }, column, 0);
     }
 
@@ -1067,6 +1400,70 @@ internal sealed class SettingsForm : Form
     private sealed record AudioChoice(string Name, string? Id)
     {
         public override string ToString() => Name;
+    }
+
+    private sealed class CardTable : TableLayoutPanel
+    {
+        private const int Radius = 12;
+
+        public CardTable()
+        {
+            DoubleBuffered = true;
+            BackColor = Color.White;
+            ColumnCount = 1;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Dock = DockStyle.Fill;
+            Padding = new Padding(16, 12, 16, 12);
+            Margin = new Padding(0, 0, 0, 10);
+            ResizeRedraw = true;
+            ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        }
+
+        protected override void OnResize(EventArgs eventargs)
+        {
+            base.OnResize(eventargs);
+            if (Width <= 0 || Height <= 0)
+            {
+                return;
+            }
+
+            using var path = CreateRoundRect(new Rectangle(0, 0, Width, Height), Radius);
+            var old = Region;
+            Region = new Region(path);
+            old?.Dispose();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var path = CreateRoundRect(new Rectangle(0, 0, Width - 1, Height - 1), Radius);
+            using var pen = new Pen(CardBorder);
+            e.Graphics.DrawPath(pen, path);
+        }
+
+        private static GraphicsPath CreateRoundRect(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int diameter = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
+            if (diameter <= 0)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+
+            var arc = new Rectangle(bounds.Location, new Size(diameter, diameter));
+            path.AddArc(arc, 180, 90);
+            arc.X = bounds.Right - diameter;
+            path.AddArc(arc, 270, 90);
+            arc.Y = bounds.Bottom - diameter;
+            path.AddArc(arc, 0, 90);
+            arc.X = bounds.Left;
+            path.AddArc(arc, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
     }
 
     private sealed class TvShortcutControls

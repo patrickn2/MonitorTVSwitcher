@@ -7,7 +7,7 @@ A Windows tray app that switches your PC between a **monitor** and your **TVs** 
 ## Screenshots
 
 <p>
-  <img src="Assets/screenshot-settings-2.png" alt="Settings window: monitor switch, display roles, and sound" width="560">
+  <img src="Assets/screenshot-settings-2.png" alt="Settings window: monitor switch, display roles, and sound" width="620">
 </p>
 
 <p>
