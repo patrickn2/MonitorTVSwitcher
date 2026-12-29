@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -15,7 +15,7 @@
     <Product>Monitor/TV Switcher</Product>
     <Company>Monitor/TV Switcher</Company>
     <Description>Switch display, HDR, and audio from a joystick combination.</Description>
-    <Version>1.2</Version>
+    <Version>1.3</Version>
     <NeutralLanguage>en</NeutralLanguage>
     <DefaultItemExcludes>$(DefaultItemExcludes);tools/**;MonitorTVSwitcher.Tests/**</DefaultItemExcludes>
   </PropertyGroup>
