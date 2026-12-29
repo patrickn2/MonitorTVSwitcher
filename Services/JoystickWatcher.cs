@@ -8,9 +8,12 @@ internal sealed class JoystickWatcher : IDisposable
     public const int SequenceTimeoutMs = 800;
     public const int ChordReleaseGraceMs = 300;
     private const int AcquireRetryMs = 250;
+    private const int RescanIntervalMs = 2000;
+    private const int LossRescanCooldownMs = 1000;
 
     private readonly IntPtr _hwnd;
     private readonly System.Windows.Forms.Timer _pollTimer;
+    private readonly System.Windows.Forms.Timer _rescanTimer;
     private readonly object _gate = new();
 
     private IDirectInput8? _directInput;
@@ -23,6 +26,7 @@ internal sealed class JoystickWatcher : IDisposable
     private SynchronizationContext? _ui;
     private int _scanInProgress;
     private volatile bool _rescanPending;
+    private DateTime _nextLossRescanAt = DateTime.MinValue;
 
     private bool _disposed;
     private readonly ChordWatchState _mouseChord = new();
@@ -45,6 +49,10 @@ internal sealed class JoystickWatcher : IDisposable
         // 10 ms instead of 20 ms so short taps are not skipped between ticks.
         _pollTimer = new System.Windows.Forms.Timer { Interval = 10 };
         _pollTimer.Tick += (_, _) => Poll();
+        // Catches controller power cycles that do not raise WM_DEVICECHANGE,
+        // such as a wireless dongle staying attached while the pad sleeps.
+        _rescanTimer = new System.Windows.Forms.Timer { Interval = RescanIntervalMs };
+        _rescanTimer.Tick += (_, _) => Rescan();
     }
 
     public event Action<string>? SwitchTriggered;
@@ -79,6 +87,7 @@ internal sealed class JoystickWatcher : IDisposable
 
         Rescan();
         _pollTimer.Start();
+        _rescanTimer.Start();
     }
 
     public void Reacquire()
@@ -196,7 +205,7 @@ internal sealed class JoystickWatcher : IDisposable
         // Do it on a worker thread so the UI thread and the poll timer stay responsive.
         Task.Run(() =>
         {
-            List<DeviceInstance> instances;
+            List<DeviceInstance>? instances = null;
             try
             {
                 using var directInput = DInput.DirectInput8Create();
@@ -206,7 +215,7 @@ internal sealed class JoystickWatcher : IDisposable
             }
             catch
             {
-                instances = [];
+                // Enumeration failed; keep existing devices and retry on the next scan.
             }
 
             void Complete() => ApplyScan(instances);
@@ -223,67 +232,64 @@ internal sealed class JoystickWatcher : IDisposable
         });
     }
 
-    private void ApplyScan(List<DeviceInstance> scanned)
+    private void ApplyScan(List<DeviceInstance>? scanned)
     {
         try
         {
-            if (_disposed || _directInput is null)
+            if (_disposed || _directInput is null || scanned is null)
             {
                 return;
             }
 
-            var instances = scanned.ToDictionary(d => d.InstanceGuid);
+            var instances = new Dictionary<Guid, DeviceInstance>();
+            foreach (var instance in scanned)
+            {
+                instances[instance.InstanceGuid] = instance;
+            }
+
             bool changed = false;
             lock (_gate)
             {
-                if (instances.Count == 0 && _devices.Count > 0)
-                {
-                    return;
-                }
+                var plan = PlanScan(
+                    instances.Keys.ToList(),
+                    _devices.Select(d => (d.Guid, d.Healthy)).ToList());
 
-                var current = _devices.Select(d => d.Guid).ToHashSet();
-                var next = instances.Keys.ToHashSet();
-                if (!current.SetEquals(next))
+                foreach (var action in plan)
                 {
-                    changed = true;
-                }
+                    TrackedDevice? tracked = _devices.FirstOrDefault(d => d.Guid == action.Guid);
+                    switch (action.Kind)
+                    {
+                        case DeviceScanActionKind.Remove:
+                            if (tracked is not null)
+                            {
+                                RemoveTracked(tracked);
+                                changed = true;
+                            }
 
-                foreach (var tracked in _devices.ToList())
-                {
-                    if (!next.Contains(tracked.Guid))
-                    {
-                        tracked.Dispose();
-                        _devices.Remove(tracked);
-                        _previousButtons.Remove(tracked.Guid);
-                        _xInputSlots.Remove(tracked.Guid);
-                        _reportedXInput.Remove(tracked.Guid);
-                    }
-                }
+                            break;
 
-                foreach (var instance in instances.Values)
-                {
-                    if (_devices.Any(d => d.Guid == instance.InstanceGuid))
-                    {
-                        continue;
-                    }
+                        case DeviceScanActionKind.Recreate:
+                            if (tracked is not null)
+                            {
+                                RemoveTracked(tracked);
+                            }
 
-                    try
-                    {
-                        var device = _directInput.CreateDevice(instance.InstanceGuid);
-                        var axes = GamepadButtons.DetectAxes(device);
-                        device.SetCooperativeLevel(_hwnd, CooperativeLevel.NonExclusive | CooperativeLevel.Background);
-                        device.SetDataFormat<RawJoystickState>();
-                        device.Acquire();
-                        _devices.Add(new TrackedDevice(
-                            instance.InstanceGuid,
-                            string.IsNullOrWhiteSpace(instance.InstanceName) ? instance.ProductName : instance.InstanceName,
-                            device,
-                            axes));
-                        changed = true;
-                    }
-                    catch
-                    {
-                        // Device may have disconnected while opening.
+                            changed = true;
+                            if (instances.TryGetValue(action.Guid, out var recreateInstance))
+                            {
+                                TryAddDevice(recreateInstance);
+                            }
+
+                            break;
+
+                        case DeviceScanActionKind.Add:
+                            if (instances.TryGetValue(action.Guid, out var addInstance)
+                                && TryAddDevice(addInstance))
+                            {
+                                changed = true;
+                            }
+
+                            break;
                     }
                 }
 
@@ -304,6 +310,57 @@ internal sealed class JoystickWatcher : IDisposable
                 Rescan();
             }
         }
+    }
+
+    private bool TryAddDevice(DeviceInstance instance)
+    {
+        IDirectInputDevice8? device = null;
+        try
+        {
+            device = _directInput!.CreateDevice(instance.InstanceGuid);
+            var axes = GamepadButtons.DetectAxes(device);
+            device.SetCooperativeLevel(_hwnd, CooperativeLevel.NonExclusive | CooperativeLevel.Background);
+            device.SetDataFormat<RawJoystickState>();
+            bool acquired = true;
+            try
+            {
+                device.Acquire();
+            }
+            catch
+            {
+                acquired = false;
+            }
+
+            var tracked = new TrackedDevice(
+                instance.InstanceGuid,
+                string.IsNullOrWhiteSpace(instance.InstanceName) ? instance.ProductName : instance.InstanceName,
+                device,
+                axes)
+            {
+                Healthy = acquired
+            };
+            _devices.Add(tracked);
+            AppLog.Write(acquired
+                ? $"DirectInput device connected: {tracked.Name}"
+                : $"DirectInput device opened but not acquired yet: {tracked.Name}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            device?.Dispose();
+            AppLog.Write($"DirectInput device open failed for {instance.InstanceName}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void RemoveTracked(TrackedDevice tracked)
+    {
+        tracked.Dispose();
+        _devices.Remove(tracked);
+        _previousButtons.Remove(tracked.Guid);
+        _xInputSlots.Remove(tracked.Guid);
+        _reportedXInput.Remove(tracked.Guid);
+        AppLog.Write($"DirectInput device removed: {tracked.Name}");
     }
 
     private void Poll()
@@ -341,11 +398,17 @@ internal sealed class JoystickWatcher : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    tracked.NextAcquireAt = DateTime.UtcNow.AddMilliseconds(AcquireRetryMs);
+                    var failedAt = DateTime.UtcNow;
+                    tracked.NextAcquireAt = failedAt.AddMilliseconds(AcquireRetryMs);
                     if (tracked.Healthy)
                     {
                         tracked.Healthy = false;
                         AppLog.Write($"DirectInput poll failed: {ex.Message}");
+                        if (failedAt >= _nextLossRescanAt)
+                        {
+                            _nextLossRescanAt = failedAt.AddMilliseconds(LossRescanCooldownMs);
+                            Rescan();
+                        }
                     }
                 }
             }
@@ -1084,6 +1147,8 @@ internal sealed class JoystickWatcher : IDisposable
         _disposed = true;
         _pollTimer.Stop();
         _pollTimer.Dispose();
+        _rescanTimer.Stop();
+        _rescanTimer.Dispose();
         Mouse?.ReleaseButtons();
 
         lock (_gate)
@@ -1100,6 +1165,58 @@ internal sealed class JoystickWatcher : IDisposable
     }
 
     private readonly record struct DeviceSnapshot(Guid Guid, bool[] Buttons, int X, int Y);
+
+    internal enum DeviceScanActionKind
+    {
+        Keep,
+        Add,
+        Recreate,
+        Remove
+    }
+
+    internal static List<(Guid Guid, DeviceScanActionKind Kind)> PlanScan(
+        IReadOnlyCollection<Guid> enumeratedGuids,
+        IReadOnlyCollection<(Guid Guid, bool Healthy)> trackedDevices)
+    {
+        var enumerated = enumeratedGuids.ToHashSet();
+        var trackedGuids = trackedDevices.Select(t => t.Guid).ToHashSet();
+        var plan = new List<(Guid Guid, DeviceScanActionKind Kind)>();
+        foreach (var (guid, healthy) in trackedDevices)
+        {
+            if (!enumerated.Contains(guid))
+            {
+                // Guard against a transient empty DirectInput scan dropping a
+                // working controller. A dead device has already been marked
+                // unhealthy by Poll and is removed so it can reconnect cleanly.
+                if (enumerated.Count == 0 && healthy)
+                {
+                    plan.Add((guid, DeviceScanActionKind.Keep));
+                }
+                else
+                {
+                    plan.Add((guid, DeviceScanActionKind.Remove));
+                }
+            }
+            else if (!healthy)
+            {
+                plan.Add((guid, DeviceScanActionKind.Recreate));
+            }
+            else
+            {
+                plan.Add((guid, DeviceScanActionKind.Keep));
+            }
+        }
+
+        foreach (Guid guid in enumerated)
+        {
+            if (!trackedGuids.Contains(guid))
+            {
+                plan.Add((guid, DeviceScanActionKind.Add));
+            }
+        }
+
+        return plan;
+    }
 
     internal sealed class ChordWatchState
     {
