@@ -323,6 +323,38 @@ internal sealed class SettingsForm : Form
         UpdateStatus();
     }
 
+    public void RefreshDisplays()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            BeginInvoke(RefreshDisplays);
+            return;
+        }
+
+        if (!Visible)
+        {
+            return;
+        }
+
+        _endAliasEdit?.Invoke(false);
+        RebuildDisplayRows();
+        UpdateStatus();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible)
+        {
+            RefreshDisplays();
+        }
+    }
+
     private void ApplyInitialWindowSize()
     {
         var workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
