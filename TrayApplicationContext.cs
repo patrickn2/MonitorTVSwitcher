@@ -74,6 +74,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _deviceDebounce.Stop();
             TryMigrateLegacyShortcut();
             _joystick.Rescan();
+            _settingsForm?.RefreshDisplays();
         };
         _messageWindow.DevicesChanged += () =>
         {
@@ -155,6 +156,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             _settingsForm.Show();
+            _settingsForm.RefreshDisplays();
             _settingsForm.Activate();
             return;
         }

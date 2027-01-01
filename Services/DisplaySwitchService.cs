@@ -110,7 +110,10 @@ internal sealed class DisplaySwitchService
             settings.LastMonitorPlaybackDeviceId = AudioService.GetDefaultPlaybackId();
         }
 
-        DisplayService.SetExclusive(target, persist: DisplayClassifier.Resolve(target, settings) == DisplayRole.Monitor);
+        // Persist every exclusive topology. Toggling HDR through DisplayConfig
+        // makes Windows re-apply the saved display database; if the TV topology
+        // was only applied temporarily, that re-apply brings back the monitor.
+        DisplayService.SetExclusive(target, persist: true);
         AppLog.Write("Waiting for the display to settle.");
         Thread.Sleep(1500);
 
