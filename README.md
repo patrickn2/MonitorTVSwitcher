@@ -14,11 +14,11 @@ A Windows tray app that switches your PC between a **monitor** and your **TVs** 
   <img src="Assets/screenshot-tray-2.png" alt="Tray menu to switch between monitor and TV" width="280">
 </p>
 
-## Download 1.3
+## Download 1.4
 
-- **[Installer (recommended)](https://github.com/patrickn2/MonitorTVSwitcher/releases/download/v1.3/MonitorTVSwitcher-Setup-1.3.exe)** — `MonitorTVSwitcher-Setup-1.3.exe`
-- **[Portable zip](https://github.com/patrickn2/MonitorTVSwitcher/releases/download/v1.3/MonitorTVSwitcher-1.3-win-x64.zip)** — extract and run `MonitorTVSwitcher.exe`
-- All files: **[Releases](https://github.com/patrickn2/MonitorTVSwitcher/releases/tag/v1.3)**
+- **[Installer (recommended)](https://github.com/patrickn2/MonitorTVSwitcher/releases/download/v1.4/MonitorTVSwitcher-Setup-1.4.exe)** — `MonitorTVSwitcher-Setup-1.4.exe`
+- **[Portable zip](https://github.com/patrickn2/MonitorTVSwitcher/releases/download/v1.4/MonitorTVSwitcher-1.4-win-x64.zip)** — extract and run `MonitorTVSwitcher.exe`
+- All files: **[Releases](https://github.com/patrickn2/MonitorTVSwitcher/releases/tag/v1.4)**
 
 Setup does not need administrator rights. Optional desktop shortcut and “Start with Windows” are offered during install.
 
@@ -26,16 +26,16 @@ Windows SmartScreen may warn on the first run because this build is not Authenti
 
 ## Antivirus
 
-Microsoft Defender scanned the 1.3 binaries on 29 December 2026 and **found no threats**.
+Microsoft Defender scanned the 1.4 binaries on 1 January 2027 and **found no threats**.
 
 | File | SHA256 | Defender |
 | --- | --- | --- |
-| `MonitorTVSwitcher-Setup-1.3.exe` | `3D3C54394892C260AF2DBAF9742225A6CF95877D0B24440684F5D2305D4D159C` | No threats found |
-| `MonitorTVSwitcher-1.3-win-x64.zip` | `484A3EF45759CA3E4FDD2D97E8B60E6BF28E6D116E03C7FF2DAE2B795E630DA1` | No threats found |
+| `MonitorTVSwitcher-Setup-1.4.exe` | `0BD4FC14C5C76299DBFF50A4E7FEC31BD989DAF26037993508C4A666520ED3DE` | No threats found |
+| `MonitorTVSwitcher-1.4-win-x64.zip` | `EB69F32908E7E1AE0F5A1EC3F536E0538CCA4314A99E5C96EEF5C8E4D30CFA5E` | No threats found |
 
 Full scan log: [antivirus-report.md](antivirus-report.md)
 
-Re-check the installer yourself on [VirusTotal](https://www.virustotal.com/gui/file/3D3C54394892C260AF2DBAF9742225A6CF95877D0B24440684F5D2305D4D159C).
+Re-check the installer yourself on [VirusTotal](https://www.virustotal.com/gui/file/0BD4FC14C5C76299DBFF50A4E7FEC31BD989DAF26037993508C4A666520ED3DE).
 
 ## How it works
 
@@ -84,6 +84,6 @@ When you switch:
 .\build-installer.ps1
 ```
 
-That publishes a self-contained `win-x64` build and compiles `dist\MonitorTVSwitcher-Setup-1.3.exe` with Inno Setup (downloaded automatically if needed).
+That publishes a self-contained `win-x64` build and compiles `dist\MonitorTVSwitcher-Setup-1.4.exe` with Inno Setup (downloaded automatically if needed).
 
 Open `MonitorTVSwitcher.slnx` in Visual Studio or run `dotnet build MonitorTVSwitcher.slnx -c Release`.
